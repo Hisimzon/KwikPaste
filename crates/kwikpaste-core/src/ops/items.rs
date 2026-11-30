@@ -29,6 +29,7 @@ use crate::error::{AppError, Result};
 use crate::events::CoreEvent;
 use crate::i18n::commands::{label, Key};
 use crate::root::{Core, CoreInner};
+use crate::sync::remote::{self, MetaChange};
 
 /// 复制写回后的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,14 +335,17 @@ fn write_recognized_text(core: &CoreInner, text: &str) -> Result<()> {
     core.clipboard()?.set_text(text.to_owned())
 }
 
-/// 图片另存与文件粘贴共用的原图校验和路径解析。
+/// 图片另存与文件粘贴共用的原图校验和路径解析。只复制了一个图片文件的文件记录（列表按图片显示）
+/// 的原图就是那个文件，大图预览、另存和贴到屏幕都用它。
 fn original_image_path(core: &CoreInner, item: &ClipboardItem) -> Result<PathBuf> {
-    if item.kind != ClipboardKind::Image {
-        return Err(AppError::Clipboard(
+    match item.kind {
+        ClipboardKind::Image => image_origin_path(&core.images, &item.content),
+        ClipboardKind::Files => crate::presenter::single_image_file(&item.content)
+            .ok_or_else(|| AppError::Clipboard("selected item is not an image".to_owned())),
+        ClipboardKind::Text => Err(AppError::Clipboard(
             "selected item is not an image".to_owned(),
-        ));
+        )),
     }
-    image_origin_path(&core.images, &item.content)
 }
 
 /// 校验图片文件名并解析原图路径，原图不存在时报错。
@@ -353,6 +357,19 @@ fn image_origin_path(images: &clipboard::ImageStore, file_name: &str) -> Result<
         return Err(AppError::Clipboard("image file does not exist".to_owned()));
     }
     Ok(source)
+}
+
+/// 删除一条记录，图片记录连带删除原图与缩略图（删文件失败只记日志）。远程同步收到的删除也走这里。
+pub(crate) async fn delete_one(core: &CoreInner, id: &str) -> Result<()> {
+    let _ocr = core.ocr.suspend().await;
+    let _exclusive = core.cleanup.exclusive().await;
+    let pool = core.db.pool().await;
+    if let Some(file_name) = delete_item(&pool, id).await? {
+        if let Err(err) = core.images.remove(&file_name) {
+            log::warn!("remove deleted image {file_name} failed: {err}");
+        }
+    }
+    Ok(())
 }
 
 /// 按设置决定是否把复制 / 粘贴历史记录计为一次复用：计入时累加次数、刷新 `updated_at` 并通知宿主；
@@ -409,6 +426,15 @@ async fn load_fragment_text(
                 }
                 _ => None,
             })
+        }
+        ClipboardFragment::TranslationWords { indices }
+            if crate::translate::eligible(&item)
+                && core.extensions.resolve("translate").is_some() =>
+        {
+            crate::translate::load(pool, id, &item.content_hash)
+                .await
+                .map_err(anyhow::Error::from)?
+                .and_then(|translation| select_words(&translation.text, indices))
         }
         ClipboardFragment::ImageQrCode => {
             let path = original_image_path(core, &item)?;
@@ -775,16 +801,26 @@ impl Core {
     pub async fn toggle_favorite(&self, id: &str) -> Result<bool> {
         let core = self.clone();
         let id = id.to_owned();
-        self.hop(async move { toggle_item_favorite(&core.0.db.pool().await, &id).await })
-            .await
+        self.hop(async move {
+            let pool = core.0.db.pool().await;
+            let favorite = toggle_item_favorite(&pool, &id).await?;
+            remote::meta_changed(&core.0, &pool, &id, MetaChange::Favorite(favorite)).await;
+            Ok(favorite)
+        })
+        .await
     }
 
     /// 翻转置顶，返回新状态。不刷新 `updated_at`，不污染最近使用排序。
     pub async fn toggle_pinned(&self, id: &str) -> Result<bool> {
         let core = self.clone();
         let id = id.to_owned();
-        self.hop(async move { toggle_item_pinned(&core.0.db.pool().await, &id).await })
-            .await
+        self.hop(async move {
+            let pool = core.0.db.pool().await;
+            let pinned = toggle_item_pinned(&pool, &id).await?;
+            remote::meta_changed(&core.0, &pool, &id, MetaChange::Pinned(pinned)).await;
+            Ok(pinned)
+        })
+        .await
     }
 
     /// 把记录放到置顶或收藏分区中锚点记录的前面 / 后面，并通知所有列表刷新。
@@ -812,10 +848,13 @@ impl Core {
             let pool = core.0.db.pool().await;
             let normalized = normalize_note(note.as_deref());
             update_item_note(&pool, &id, normalized).await?;
+            let change = MetaChange::Note(normalized.map(str::to_owned));
+            remote::meta_changed(&core.0, &pool, &id, change).await;
 
             let mut auto_favorited = false;
             if normalized.is_some() && core.0.settings.snapshot().clipboard.content.auto_favorite {
                 mark_item_favorite(&pool, &id).await?;
+                remote::meta_changed(&core.0, &pool, &id, MetaChange::Favorite(true)).await;
                 auto_favorited = true;
             }
             Ok(UpdateNoteResult {
@@ -899,18 +938,18 @@ impl Core {
     }
 
     /// 删除一条记录；图片记录连带删除原图与缩略图（删文件失败只记日志）。不发事件。
+    /// 同步全部历史时，这次删除也同步给远程同步组。
     pub async fn delete_item(&self, id: &str) -> Result<()> {
         let core = self.clone();
         let id = id.to_owned();
         self.hop(async move {
-            let _ocr = core.0.ocr.suspend().await;
-            let _exclusive = core.0.cleanup.exclusive().await;
-            let pool = core.0.db.pool().await;
-            if let Some(file_name) = delete_item(&pool, &id).await? {
-                if let Err(err) = core.0.images.remove(&file_name) {
-                    log::warn!("remove deleted image {file_name} failed: {err}");
-                }
-            }
+            let item_key = if remote::tracks_meta(&core.0) {
+                crate::db::remote::item_key(&core.0.db.pool().await, &id).await?
+            } else {
+                None
+            };
+            delete_one(&core.0, &id).await?;
+            remote::item_deleted(&core.0, item_key).await;
             Ok(())
         })
         .await
@@ -1022,9 +1061,13 @@ impl Core {
         self.hop(async move {
             let item = find_required(&core.0.db.pool().await, &id).await?;
             let source = original_image_path(&core.0, &item)?;
+            let default_file_name = match (item.kind, source.file_name()) {
+                (ClipboardKind::Files, Some(name)) => name.to_string_lossy().into_owned(),
+                _ => default_saved_image_file_name(&item.created_at, &Local),
+            };
             Ok(ImageSave {
                 source,
-                default_file_name: default_saved_image_file_name(&item.created_at, &Local),
+                default_file_name,
             })
         })
         .await

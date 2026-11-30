@@ -176,6 +176,8 @@ pub struct LanSyncService {
     error: Mutex<Option<String>>,
     /// 本机申报的协议版本范围；只有测试会改，用来模拟新旧版本。
     supported: Mutex<VersionRange>,
+    /// 回声过滤，局域网与远程同步共用一份：同一内容不会经两条路来回写。
+    echo: Arc<Mutex<EchoFilter>>,
 }
 
 struct Runtime {
@@ -195,6 +197,7 @@ impl LanSyncService {
             shared: RwLock::new(None),
             error: Mutex::new(None),
             supported: Mutex::new(SUPPORTED),
+            echo: Arc::default(),
         }
     }
 
@@ -205,6 +208,10 @@ impl LanSyncService {
 
     pub(crate) fn peers(&self) -> &PeerStore {
         &self.peers
+    }
+
+    pub(crate) fn echo(&self) -> &Mutex<EchoFilter> {
+        &self.echo
     }
 
     /// 测试用：假装本机支持另一个版本范围，下次启动运行时生效。
@@ -301,7 +308,7 @@ impl LanSyncService {
             connections: Mutex::new(HashMap::new()),
             nearby: Mutex::new(HashMap::new()),
             pairing: Mutex::new(PairingCode::new()),
-            echo: Mutex::new(EchoFilter::default()),
+            echo: self.echo.clone(),
             dials: Mutex::new(HashMap::new()),
             dial_now: Notify::new(),
             handshakes: Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES)),
@@ -457,7 +464,7 @@ impl LanSyncService {
         code: &str,
     ) -> Result<String> {
         let shared = self.require_running(core)?;
-        let Some(code) = pairing::normalize_code(code) else {
+        let Some(code) = pairing::normalize_code(code, pairing::CODE_DIGITS) else {
             return Err(sync_error(core, Key::SyncInvalidCode));
         };
 
@@ -550,6 +557,8 @@ struct Connection {
     kill: Arc<watch::Sender<bool>>,
     /// 对方申报的附件上限，实时推送按它跳过放不下的图片。
     max_attachment: u64,
+    /// 对方局域网收不收文本。
+    accepts_text: bool,
     live: LiveCursor,
 }
 
@@ -626,7 +635,7 @@ pub(super) struct Shared {
     connections: Mutex<HashMap<String, Connection>>,
     nearby: Mutex<HashMap<String, Nearby>>,
     pairing: Mutex<PairingCode>,
-    echo: Mutex<EchoFilter>,
+    echo: Arc<Mutex<EchoFilter>>,
     dials: Mutex<HashMap<String, DialState>>,
     dial_now: Notify,
     handshakes: Arc<Semaphore>,
@@ -664,6 +673,9 @@ impl Shared {
             protocol: self.supported,
             listen_port: self.port,
             max_attachment_bytes: self.max_attachment(),
+            accepts_text: self
+                .core()
+                .is_none_or(|core| core.settings.snapshot().sync.lan.text),
         }
     }
 
@@ -692,11 +704,22 @@ impl Shared {
             .contains_key(device_id)
     }
 
-    pub(super) fn should_send(&self, content_hash: &str) -> bool {
-        self.echo
+    /// 在线、收这条的已配对设备（文本看对方收不收文本，图片看放不放得下 `attachment` 字节）：
+    /// 本机复制经远程同步发出时让服务器跳过它们（局域网已经直接送到）。
+    pub(super) fn connected_ids(&self, text: bool, attachment: u64) -> Vec<String> {
+        self.connections
             .lock()
-            .expect("lan sync poisoned")
-            .should_send(content_hash)
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(_, connection)| {
+                if text {
+                    connection.accepts_text
+                } else {
+                    attachment <= connection.max_attachment
+                }
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// 处理一次本机采集：`push` 推给所有在线设备（附件超过对方上限的跳过；某台设备的发送队列满了
@@ -1504,6 +1527,7 @@ async fn run_session(
             tx: tx.clone(),
             kill: kill_tx.clone(),
             max_attachment: device.max_attachment_bytes,
+            accepts_text: device.accepts_text,
             live: LiveCursor::default(),
         },
     );
@@ -2044,6 +2068,7 @@ mod tests {
             tx,
             kill: Arc::new(watch::channel(false).0),
             max_attachment,
+            accepts_text: true,
             live: LiveCursor::default(),
         };
         (connection, rx)
@@ -2061,7 +2086,7 @@ mod tests {
             connections: Mutex::new(HashMap::new()),
             nearby: Mutex::new(HashMap::new()),
             pairing: Mutex::new(PairingCode::new()),
-            echo: Mutex::new(EchoFilter::default()),
+            echo: Arc::default(),
             dials: Mutex::new(HashMap::new()),
             dial_now: Notify::new(),
             handshakes: Arc::new(Semaphore::new(1)),
@@ -2345,6 +2370,23 @@ mod tests {
         assert!(small_rx.try_recv().is_err());
         assert!(matches!(large_rx.try_recv(), Ok((Message::Ping, _))));
         assert!(matches!(large_rx.try_recv(), Ok((Message::Unpair, _))));
+    }
+
+    /// 远程同步只跳过局域网真会送到的设备：关了局域网文本的设备不算，图片看它的上限。
+    #[test]
+    fn remote_skip_lists_only_devices_lan_delivers_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = test_shared(dir.path());
+        let (texts, _texts_rx) = connection(1, 0);
+        let (mut images, _images_rx) = connection(2, 100);
+        images.accepts_text = false;
+        trust(&shared, "texts");
+        trust(&shared, "images");
+        assert!(shared.register("texts", "key", texts));
+        assert!(shared.register("images", "key", images));
+
+        assert_eq!(shared.connected_ids(true, 0), vec!["texts".to_owned()]);
+        assert_eq!(shared.connected_ids(false, 50), vec!["images".to_owned()]);
     }
 
     #[tokio::test]

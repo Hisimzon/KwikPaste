@@ -76,6 +76,12 @@ pub struct ClipboardItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_device_id: Option<String>,
 
+    /// 远程同步收到的记录记来源设备的 itemKey（`kind:content_hash`，图片压缩后本机指纹会变）；
+    /// 本机采集的记录为 `None`，itemKey 就是自己的 `kind:content_hash`。
+    #[sqlx(default)]
+    #[serde(skip)]
+    pub sync_key: Option<String>,
+
     /// 来源应用名称。仅 list 查询通过 LEFT JOIN `clipboard_apps` 填充；
     /// 单条 `SELECT_ITEM` 路径与 `INSERT` 不读不写，`#[sqlx(default)]` 保证缺列时为 `None`。
     #[sqlx(default)]

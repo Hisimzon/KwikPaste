@@ -911,6 +911,8 @@ pub struct Window {
     pub position: WindowPosition,
     /// 打开剪贴板窗口时把历史列表回到顶部。
     pub scroll_to_top_on_open: bool,
+    /// 鼠标滚轮滚动列表时的平滑过渡速度；旧配置没有这个字段，按「标准」读取。
+    pub smooth_scroll: SmoothScroll,
     /// 打开剪贴板窗口时切换到指定范围；`Preserve` 表示保持上次状态。
     pub select_range_on_open: WindowOpenRangeSelection,
     /// 打开剪贴板窗口时切换到指定分类；`Preserve` 表示保持上次状态。
@@ -935,6 +937,7 @@ impl Default for Window {
         Self {
             position: WindowPosition::FollowCursor,
             scroll_to_top_on_open: true,
+            smooth_scroll: SmoothScroll::Standard,
             select_range_on_open: WindowOpenRangeSelection::All,
             select_category_on_open: WindowOpenCategorySelection::All,
             select_group_on_open: WINDOW_OPEN_SELECTION_ALL.to_owned(),
@@ -960,6 +963,17 @@ impl Window {
         }
         self.group_bar_knows_link = true;
     }
+}
+
+/// 鼠标滚轮的平滑滚动：关闭时每格直接跳到位，其余档位越慢过渡越长。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SmoothScroll {
+    Off,
+    Fast,
+    #[default]
+    Standard,
+    Slow,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1020,6 +1034,7 @@ pub enum WindowPosition {
 #[serde(default, rename_all = "camelCase")]
 pub struct SyncSettings {
     pub lan: LanSync,
+    pub remote: RemoteSync,
 }
 
 pub const LAN_SYNC_DEVICE_NAME_MAX_CHARS: usize = 40;
@@ -1064,6 +1079,55 @@ impl LanSync {
     }
 }
 
+/// 通过官方或自托管服务端同步剪贴板内容的设置。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RemoteSync {
+    pub enabled: bool,
+    pub text: bool,
+    pub image: bool,
+    pub settings: bool,
+    pub write_clipboard: bool,
+    pub image_quality: RemoteImageQuality,
+    pub max_image_mb: u32,
+    pub full_history: bool,
+}
+
+impl Default for RemoteSync {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            text: true,
+            image: true,
+            settings: true,
+            write_clipboard: true,
+            image_quality: RemoteImageQuality::High,
+            max_image_mb: 20,
+            full_history: false,
+        }
+    }
+}
+
+impl RemoteSync {
+    /// 用户设的单张图片上限，收进允许范围（同 [`LanSync::max_image_bytes`]）。
+    pub fn max_image_bytes(&self) -> u64 {
+        let mb = self
+            .max_image_mb
+            .clamp(LAN_SYNC_MAX_IMAGE_MB_MIN, LAN_SYNC_MAX_IMAGE_MB_MAX);
+        u64::from(mb) * 1024 * 1024
+    }
+}
+
+/// 自托管服务端接收图片时采用的压缩档位。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteImageQuality {
+    Original,
+    #[default]
+    High,
+    Saver,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Feedback {
@@ -1100,8 +1164,11 @@ pub enum CopySoundTone {
 #[serde(default, rename_all = "camelCase")]
 pub struct Update {
     pub last_checked_at: Option<String>,
-    /// 已经弹过更新窗的版本：自动检查只在第一次发现某个版本时弹窗，之后只留面板徽标。
+    /// 最近一次弹更新窗的版本与时间（RFC 3339）：同一版本隔几天才再弹，其间只留面板徽标。
     pub prompted_version: Option<String>,
+    pub prompted_at: Option<String>,
+    /// 静默安装没成功的版本：这个版本以后只走提示，不再静默重试。
+    pub failed_silent_version: Option<String>,
 }
 
 /// 扩展的宿主设置，不包含身份或远程设备数据。
@@ -1143,9 +1210,14 @@ impl Default for TranslateSettings {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TranslateEngineKind {
-    /// 免密钥的网页接口。
+    /// 免密钥的网页接口，由扩展依次尝试几家。
     #[default]
     Free,
+    /// 只用指定的一家免密钥网页接口。
+    Google,
+    Microsoft,
+    Volc,
+    Transmart,
     /// 用户自己填的 OpenAI 兼容接口。
     Ai,
 }

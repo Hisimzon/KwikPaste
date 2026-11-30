@@ -38,6 +38,7 @@ pub fn label(key: Key) -> &'static str {
         Key::StorageCustomUnavailable => "自定义数据目录当前不可用，请重新连接后重启快贴再更改目录",
         Key::SyncNotRunning => "请先开启局域网同步",
         Key::SyncInvalidCode => "配对码是 6 位数字",
+        Key::RemoteInvalidCode => "配对码是 8 位数字",
         Key::SyncWrongCode => "配对码不正确",
         Key::SyncPairingUnavailable => "对方的配对码已失效，请在对方设备上刷新配对码",
         Key::SyncUnreachable => "连不上这台设备，请确认两台设备在同一网络，且对方已开启局域网同步",
@@ -48,5 +49,21 @@ pub fn label(key: Key) -> &'static str {
         Key::SyncNotPaired => "这台设备还没有与本机配对，请先用配对码配对",
         Key::SyncDeviceNotFound => "这台设备已不在附近设备列表中",
         Key::SyncSelfPairing => "不能与本机配对",
+        Key::RemoteNotConfigured => "本机还没有加入同步组",
+        Key::RemoteAlreadyConfigured => "本机已经在一个同步组里，请先退出",
+        Key::RemoteInvalidUrl => {
+            "服务器地址要以 http:// 或 https:// 开头，例如 http://192.168.1.8:8686"
+        }
+        Key::RemoteUnreachable => "连不上同步服务器，请检查网络和服务器地址",
+        Key::RemoteServerError => "同步服务器出错了，请稍后再试",
+        Key::RemoteServerToken => "服务器令牌不正确",
+        Key::RemoteRevoked => "本机已不在同步组里",
+        Key::RemoteCodeInvalid => "配对码无效或已过期",
+        Key::RemoteInviterOffline => "请让显示配对码的设备保持在线",
+        Key::RemotePairingTimeout => "显示配对码的设备没有回应，请重试",
+        Key::RemoteGroupFull => "同步组的设备数已达上限",
+        Key::RemoteRateLimited => "请求太频繁，请稍后再试",
+        Key::RemoteServerOutdated => "同步服务器的版本过旧，请先升级服务器",
+        Key::RemoteIncompatible => "同步服务器与本机的快贴版本不兼容，请把两边都更新到最新版",
     }
 }

@@ -138,6 +138,9 @@
       "uninstallContent": "卸载后不再识别新图片，已识别的文字会保留。"
     },
     "retry": "重试",
+    "settings": "设置",
+    "stateDisabled": "已停用",
+    "stateEnabled": "已启用",
     "translate": {
       "ai": {
         "apiKey": "API Key",
@@ -167,16 +170,21 @@
       "cleared": "已清除翻译结果",
       "description": "翻译文本记录，在列表和预览里同时显示原文和译文。",
       "engine": "翻译引擎",
+      "engineDescription": "自动会依次尝试火山、腾讯、微软。谷歌在国内网络下通常要开代理。",
       "engines": {
         "ai": "AI 接口",
-        "free": "免费翻译"
+        "free": "免费翻译（自动）",
+        "google": "谷歌翻译",
+        "microsoft": "微软翻译",
+        "transmart": "腾讯交互翻译",
+        "volc": "火山翻译"
       },
       "feature": "在右键菜单里选「翻译」或按快捷键，译文显示在原文下面，可以单独复制或粘贴。也可以打开自动翻译，新复制的外文会自动译成首选语言。",
       "firstLanguage": "首选语言",
       "firstLanguageDescription": "别的语言译成它；原文就是它时译成第二语言。",
       "followInterface": "跟随界面语言",
-      "how": "翻译在单独的后台进程里进行，有任务时才启动，空闲一分钟后自动退出。免费翻译使用火山翻译和腾讯交互翻译的网页接口，不用注册；AI 接口支持兼容 OpenAI 格式的服务，也可以接本机的 Ollama。",
-      "installContent": "翻译会把要翻译的文字发送给第三方翻译服务。免费翻译目前使用火山翻译和腾讯交互翻译的网页接口，它们是非官方接口，可能随时失效；AI 接口发送到你填写的地址。标记为敏感的记录不会发送。确定要安装吗？",
+      "how": "翻译在单独的后台进程里进行，有任务时才启动，空闲一分钟后自动退出。免费翻译使用谷歌、微软、火山和腾讯交互翻译的网页接口，不用注册；AI 接口支持兼容 OpenAI 格式的服务，也可以接本机的 Ollama。",
+      "installContent": "翻译会把要翻译的文字发送给第三方翻译服务。免费翻译目前使用谷歌、微软、火山和腾讯交互翻译的网页接口，它们是非官方接口，可能随时失效；AI 接口发送到你填写的地址。标记为敏感的记录不会发送。确定要安装吗？",
       "installTitle": "安装翻译",
       "name": "翻译",
       "privacy": "要翻译的文字会发送给所选的翻译服务。标记为敏感的记录，以及链接、邮箱、颜色、路径不会发送。AI 接口的地址和 Key 只保存在这台电脑上，不进备份。",
@@ -195,6 +203,14 @@
       "description": "和手机上的微信输入法互传复制的文字和图片。",
       "deviceSeparator": "、",
       "devices": "同组设备",
+      "errors": {
+        "busy": "上一次操作还没结束，请稍后再试。",
+        "code": "配对码不对或已失效，请在手机上重新获取。",
+        "network": "连不上微信输入法的服务器，正在自动重试。",
+        "restarting": "同步进程正在重启，请稍后再试。",
+        "service": "微信输入法的服务器拒绝了请求，可能是微信输入法更新后协议有变化（{{detail}}）。",
+        "timeout": "配对超时，请在手机上重新获取配对码再试。"
+      },
       "feature": "电脑上复制的文字和图片会出现在手机微信输入法的剪贴板里，手机上复制的也会自动进入快贴，通常几秒内到达。手机需要安装微信输入法，并在「跨设备粘贴传送」里关联这台电脑。",
       "how": "基于对微信输入法跨设备剪贴板协议的分析实现（开源项目 wx-ime-sdk），在单独的后台进程里运行。这不是腾讯提供的接口：微信输入法更新后可能失效，腾讯也可能限制使用。",
       "installContent": "这是非官方功能，通过分析微信输入法的协议实现，不是腾讯提供的接口。微信输入法更新后可能失效，腾讯也可能限制使用；同步的内容会经过腾讯的服务器。确定要安装吗？",
@@ -544,6 +560,83 @@
     "title": "导出为文件",
     "ungrouped": "包含未分组记录"
   },
+  "remoteSync": {
+    "deviceNameDescription": "在其他设备上显示的名称，局域网同步和远程同步共用。",
+    "devices": {
+      "add": "添加设备",
+      "alone": "组里还没有其他设备，点「添加设备」获取配对码。",
+      "remove": "移除",
+      "removeConfirmContent": "它之后不再收发同步内容，已经收到的记录会保留。",
+      "removeConfirmTitle": "把 {{name}} 移出同步组？",
+      "removed": "已移除",
+      "self": "本机",
+      "title": "同步组设备"
+    },
+    "enabledOfficial": "通过 KwikPaste 官方服务器同步，内容端到端加密。",
+    "enabledSelfHost": "通过你自己部署的服务器同步，内容端到端加密。",
+    "historyUploading": "正在上传全部历史：{{done}} / {{total}}",
+    "join": {
+      "description": "在组里的设备上打开「同步 → 远程同步」，点「添加设备」，再输入它显示的 8 位配对码。",
+      "joined": "已加入同步组",
+      "ok": "加入",
+      "placeholder": "8 位配对码",
+      "title": "用配对码加入"
+    },
+    "official": {
+      "imageNote": "压缩后只发给在线的设备",
+      "short": "文本保留 {{hours}} 小时，图片只实时转发，内容端到端加密",
+      "summary": "只同步新复制的内容和设置：文本保留 {{hours}} 小时，离线的设备上线后补收；图片压缩后实时转发，不保存。内容端到端加密，服务器读不到。"
+    },
+    "pairing": {
+      "code": "配对码 {{code}}",
+      "hint": "在另一台设备上选「加入同步组」并输入，{{time}} 前有效。"
+    },
+    "selfHost": {
+      "guide": "部署服务器",
+      "guideOpen": "部署教程",
+      "summary": "用 Docker 在自己的服务器或 NAS 上运行 KwikPaste 同步服务：图片质量和大小自己定，还可以同步全部历史。内容端到端加密。",
+      "token": "服务器令牌",
+      "tokenDescription": "在服务器的启动日志里，也存在它数据目录的 server-token 文件中。",
+      "tokenPlaceholder": "服务器第一次启动时生成",
+      "url": "服务器地址",
+      "urlPlaceholder": "https://sync.example.com",
+      "urlRequired": "请填写服务器地址"
+    },
+    "server": {
+      "leave": "退出同步组",
+      "leaveConfirmContent": "本机之后不再和组里的设备同步，已经收到的记录会保留。",
+      "leaveConfirmTitle": "退出同步组？",
+      "left": "已退出同步组",
+      "official": "官方服务器",
+      "selfHost": "自部署服务器",
+      "title": "服务器"
+    },
+    "setup": {
+      "create": "创建",
+      "createDescription": "在这台设备上新建同步组，再从其他设备用配对码加入。",
+      "created": "已创建同步组",
+      "createTitle": "创建同步组",
+      "join": "加入",
+      "joinDescription": "输入组里任意一台设备显示的配对码。",
+      "joinTitle": "加入同步组"
+    },
+    "starting": "正在启动远程同步",
+    "status": {
+      "connected": "已连接",
+      "connectedAt": "已连接 · {{time}} 同步过",
+      "connecting": "正在连接服务器",
+      "imageQuota": "服务器额度已用完，{{time}} 恢复，在此之前部分内容同步不过去。",
+      "offline": "连不上服务器：{{reason}}",
+      "paused": "远程同步已关闭",
+      "rateLimited": "请求太频繁，{{time}} 后重试",
+      "revoked": "本机已不在同步组里",
+      "serverToken": "服务器令牌不正确"
+    },
+    "views": {
+      "lan": "局域网同步",
+      "remote": "远程同步"
+    }
+  },
   "retentionConfirm": {
     "content": "此策略将永久删除 {{count}} 条记录，是否保存？",
     "title": "更改保留策略"
@@ -744,7 +837,7 @@
       },
       "actions": {
         "deleteConfirm": {
-          "description": "收藏和置顶记录由下面的开关单独控制。",
+          "description": "收藏和置顶记录在「更多选项」里单独设置。",
           "title": "删除普通记录前确认"
         },
         "deleteFavoriteConfirm": {
@@ -1353,6 +1446,40 @@
             "description": "关闭后，收到的内容只进历史记录。",
             "title": "收到后写入剪贴板"
           }
+        },
+        "remote": {
+          "enabled": {
+            "title": "远程同步"
+          },
+          "fullHistory": {
+            "description": "包括收藏、置顶、备注和删除；开启后先上传本机的全部历史。",
+            "title": "同步全部历史"
+          },
+          "image": {
+            "title": "同步图片"
+          },
+          "imageQuality": {
+            "description": "原图最清楚，省流最省空间和流量。",
+            "options": {
+              "high": "高质量",
+              "original": "原图",
+              "saver": "省流"
+            },
+            "title": "图片质量"
+          },
+          "maxImageMb": {
+            "title": "图片大小上限"
+          },
+          "settings": {
+            "description": "组里的设备使用同一套偏好设置；快捷键只在同一系统的设备之间同步。",
+            "title": "同步设置"
+          },
+          "text": {
+            "title": "同步文本"
+          },
+          "writeClipboard": {
+            "title": "收到后写入剪贴板"
+          }
         }
       },
       "window": {
@@ -1393,6 +1520,16 @@
             "preserve": "保持上次选择"
           },
           "title": "打开时选中的范围"
+        },
+        "smoothScroll": {
+          "description": "鼠标滚轮滚动列表时的过渡，越慢越顺滑。系统关闭了动画效果时不生效。",
+          "options": {
+            "fast": "快",
+            "off": "关闭",
+            "slow": "慢",
+            "standard": "标准"
+          },
+          "title": "平滑滚动"
         }
       }
     },
@@ -1494,7 +1631,9 @@
   },
   "sidebar": {
     "collapse": "收起侧栏",
-    "expand": "展开侧栏"
+    "collapseExtensions": "收起扩展菜单",
+    "expand": "展开侧栏",
+    "expandExtensions": "展开扩展菜单"
   },
   "status": {
     "alwaysOn": "默认能力",
