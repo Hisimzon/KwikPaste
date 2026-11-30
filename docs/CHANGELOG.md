@@ -2,6 +2,27 @@
 
 All notable changes to KwikPaste are documented here.
 
+## 2.0.13 - 2026-11-29
+
+- New Smooth Scrolling option (Preferences → Window): choose how the list glides when you turn the mouse wheel (off, fast, default, slow). The default is smoother than before.
+- Auto-update no longer gets stuck on old versions: if you skip an update you are reminded again every 3 days, and a background update that still hasn't installed after 3 days switches to a prompt. No prompts while a full-screen app is in front.
+- On Windows, with the official WeType app and WeType sync both on, a renamed computer recorded every copied image twice with two different sources. Fixed.
+
+## 2.0.12 - 2026-11-27
+
+- On Windows, fixed images bouncing endlessly between two computers that both run remote sync and the official WeType app. What WeType writes to the clipboard was sent from another device, so it is still recorded but no longer sent out again.
+- When remote sync delivers a compressed image first and the original then arrives over LAN sync or WeType, it is treated as the same image instead of being recorded twice.
+
+## 2.0.11 - 2026-11-27
+
+- Added remote sync: create a sync group under Sync → Remote Sync and let other devices join with an 8-digit pairing code, so new copies and preferences sync even when the devices aren't on the same LAN. Content is end-to-end encrypted and the server can't read it. Use the official server (text is kept for 24 hours so offline devices catch up; images are compressed and forwarded live, never stored) or run your own with Docker (choose image quality and size limits, and optionally sync the whole history, including favorites, pins, notes and deletions).
+- The Translation extension can use a chosen service: Google, Microsoft, Volcano or Tencent TranSmart. Auto-translate also handles short foreign text and re-copied older items.
+- Translations can be picked word by word in the words view.
+- A single copied image file shows as an image in the preview, and Ctrl+wheel (Cmd+wheel on macOS) over a preview image zooms it in place.
+- On Windows, images sent from a phone through the official WeType app are recorded as images instead of a file that soon disappears.
+- WeType sync errors are localized, and pairing codes may contain spaces.
+- In Preferences, enabled and disabled extensions are easier to tell apart, and the Extensions menu in the sidebar can be collapsed.
+
 ## 2.0.10 - 2026-11-23
 
 - Added the Translation extension: once installed from Extensions in Preferences, text items can be translated from the context menu or with a shortcut, and the translation shows on the card and in the preview, ready to copy or paste on its own. It uses free translation by default, works with OpenAI-compatible AI APIs, and can translate new foreign-language copies automatically.

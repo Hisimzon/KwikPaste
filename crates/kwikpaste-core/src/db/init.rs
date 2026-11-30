@@ -22,7 +22,7 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 /// 已发布（含 2.0 新增）迁移的 sha384：LF 是 macOS 检出的字节，CRLF 是 Windows 检出的字节。
 /// 用户库的 `_sqlx_migrations` 里存的就是这两种之一，对不上的话存量用户启动即失败；
 /// 跨平台覆盖导入备份时按这张表换算（[`adopt_published_checksums`]）。新增迁移要在这里补上两种值。
-pub(crate) const PUBLISHED: [(i64, &str, &str); 12] = [
+pub(crate) const PUBLISHED: [(i64, &str, &str); 13] = [
     (
         1,
         "bfa656aa68eed66f8dab5bacb9efa4bafeb11713fd417239e05f7b4c5757330fae5eafeeb138771c6d18785670c44b05",
@@ -58,32 +58,13 @@ pub(crate) const PUBLISHED: [(i64, &str, &str); 12] = [
         "0766fc81a02997e2e9aa5d5b63be0e2d3371a5c08377c5f7e8c67277361706dc91399874fc65df55de3c3529d8c614ed",
         "1362c23e2e06f89ea2e0265702cd12c7e69722fc3890562108970452a205a25a15d27318778fb10aae41a5e9ba293fbe",
     ),
-    (
-        8,
-        "e9a4905e3f6285520158e89fd59054ad5beb1549c5cd2ee9bd099e7efc64c6cbd7d9a30500171243a6a4091f26ddd958",
-        "32ae6ae06370708b427782341654b48bdefa38d232320db81581b3a4d9122ac34e7c0b4396544c7561f71f95dd790920",
-    ),
-    (
-        9,
-        "d6eaf11e575215e774a7d9f253d72825ef510acbd306fcd987d015a632acf7b3e9b0b09fd7a1eb797ca59372c8ecb013",
-        "d8bd6edaf64504cb6b9888f66f9cd3b54d4bdf5b47416d54d91b0e2238b35efc880575b1c2b5b9b2ce81af7e89ef204c",
-    ),
-    (
-        10,
-        "63a530790e242038e85438c22231ae5a4c060933c74b8805cf570e9a04545cc5ecaf627eb8e4ce413770dd4cfb66cd2c",
-        "492c7ed37d773eafb11c932dab38f91a7bbc92b93c642b89e25881cd9d28dfc2d9e60be19475ce5c26cf772d45fbe163",
-    ),
-    (
-        11,
-        "8ad7abd5b78288ce841f574c94235849375ea9cf73698c26928b9ca124a29f1ce42172dffbbab4f803eab186c3c466d0",
-        "5488a40f3acd7c879f5f1de680a70d4a6b40461acc3a9a53dd3bc4d385501fef61c07b700cc1771888af60e814b2581b",
-    ),
-    // 本地新增的拼音索引迁移从 0100 起，避开上游后续新增迁移占用的编号。
-    (
-        100,
-        "aa7f4f07fd1025a0a5bcde295839fa729d11be2030ea83d6b5e66e021c3451bb36ed1760a69444792f03e1b4fb186748",
-        "dc559c2b9265035b3c7aa8aaa4224fb7720a6f823c60265e5c43db7653ab6f188c0b975bbb8b048bea717480881389ad",
-    ),
+    (8, "e9a4905e3f6285520158e89fd59054ad5beb1549c5cd2ee9bd099e7efc64c6cbd7d9a30500171243a6a4091f26ddd958", "32ae6ae06370708b427782341654b48bdefa38d232320db81581b3a4d9122ac34e7c0b4396544c7561f71f95dd790920"),
+    (9, "d6eaf11e575215e774a7d9f253d72825ef510acbd306fcd987d015a632acf7b3e9b0b09fd7a1eb797ca59372c8ecb013", "d8bd6edaf64504cb6b9888f66f9cd3b54d4bdf5b47416d54d91b0e2238b35efc880575b1c2b5b9b2ce81af7e89ef204c"),
+    (10, "63a530790e242038e85438c22231ae5a4c060933c74b8805cf570e9a04545cc5ecaf627eb8e4ce413770dd4cfb66cd2c", "492c7ed37d773eafb11c932dab38f91a7bbc92b93c642b89e25881cd9d28dfc2d9e60be19475ce5c26cf772d45fbe163"),
+    (11, "8ad7abd5b78288ce841f574c94235849375ea9cf73698c26928b9ca124a29f1ce42172dffbbab4f803eab186c3c466d0", "5488a40f3acd7c879f5f1de680a70d4a6b40461acc3a9a53dd3bc4d385501fef61c07b700cc1771888af60e814b2581b"),
+    // 保留 dev 已发布的拼音索引迁移，让旧库仍能解析 migration 100。
+    (100, "aa7f4f07fd1025a0a5bcde295839fa729d11be2030ea83d6b5e66e021c3451bb36ed1760a69444792f03e1b4fb186748", "dc559c2b9265035b3c7aa8aaa4224fb7720a6f823c60265e5c43db7653ab6f188c0b975bbb8b048bea717480881389ad"),
+    (12, "7a0c92b56c80f948e4b4378c7150d33ca58a2331370e1c9b3004d5112956f36912b194b2d86e7a06b9936107e3218855", "200bba841c2b5794fc24c41704be347529af64fc42a64f06946f1da63b4b594ea624084899c8cd42f0425454ab48a5e2"),
 ];
 
 const LEGACY_PINYIN_MIGRATION_VERSION: i64 = 9;
@@ -172,9 +153,8 @@ async fn reconcile_legacy_pinyin_migration(pool: &SqlitePool) -> Result<u64> {
 /// 把另一个平台写下的已发布迁移校验和改成本平台的值，返回改了几条。
 ///
 /// 迁移账按检出字节算校验和：macOS 建的库记的是 LF 版本，Windows 记的是 CRLF 版本。
-/// 库被另一台机器或另一个检出形态创建时（跨平台拷库、换行符随 git 检出变化），
-/// 原样打开会因校验和不符而迁移失败，这里只改那些恰好等于「已发布迁移的另一平台版本」
-/// 的行，其它不认识的值保持原样，仍由迁移检查报错。
+/// 跨平台覆盖导入备份、或本地构建（检出换行与 CI 不同）用过的库，原样打开会因校验和不符而迁移失败，
+/// 所以启动和导入时都先换算。这里只改那些恰好等于「已发布迁移的另一平台版本」的行，其它不认识的值保持原样，仍由迁移检查报错。
 pub(crate) async fn adopt_published_checksums(pool: &SqlitePool) -> Result<u64> {
     let has_ledger: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
@@ -251,9 +231,10 @@ pub async fn init(paths: &CorePaths, max_connections: u32) -> Result<SqlitePool>
         .with_context(|| format!("failed to open sqlite database at {path:?}"))?;
 
     reconcile_legacy_pinyin_migration(&pool).await?;
-    // 检出形态变化（换行符随平台或 git 配置变）后，账本里可能记着另一平台的校验和。
-    adopt_published_checksums(&pool).await?;
-
+    let adopted = adopt_published_checksums(&pool).await?;
+    if adopted > 0 {
+        log::info!("adopted {adopted} migration checksum(s) written with the other line endings");
+    }
     MIGRATOR
         .run(&pool)
         .await
@@ -465,6 +446,37 @@ mod tests {
         assert!(expected.is_file());
         assert_eq!(applied, MIGRATOR.iter().count() as i64);
 
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// 库里记的是另一种换行的已发布校验和（本地构建写的）时，启动照常完成。
+    #[tokio::test]
+    async fn init_adopts_checksums_of_the_other_line_endings() {
+        let root =
+            std::env::temp_dir().join(format!("kwikpaste-db-adopt-{}", uuid::Uuid::new_v4()));
+        let local = root.join("local");
+        let paths = CorePaths::new(AppEnv::Prod, local.clone(), local.join("logs"), None);
+        let (version, lf, crlf) = PUBLISHED[PUBLISHED.len() - 1];
+        let embedded = MIGRATOR
+            .iter()
+            .find(|migration| migration.version == version)
+            .unwrap();
+        let other = if hex(&embedded.checksum) == lf {
+            crlf
+        } else {
+            lf
+        };
+
+        let pool = init(&paths, 1).await.unwrap();
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = unhex(?) WHERE version = ?")
+            .bind(other)
+            .bind(version)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        init(&paths, 1).await.unwrap().close().await;
         fs::remove_dir_all(&root).ok();
     }
 }

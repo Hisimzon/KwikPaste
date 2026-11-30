@@ -24,7 +24,7 @@ pub use view::{
     ClipboardAction, ClipboardItemPage, ClipboardItemView, FileEntry, FilesPreviewKind,
 };
 
-pub(crate) use files::resolve_file_icon_path;
+pub(crate) use files::{resolve_file_icon_path, single_image_file};
 pub(crate) use list::{present_list_item, ListContext};
 pub(crate) use preview::{
     build_image_text_preview, build_preview_payload, preview_content_metrics,
@@ -108,6 +108,7 @@ pub(crate) mod tests {
             updated_at: Utc::now(),
             has_original: false,
             origin_device_id: None,
+            sync_key: None,
             source_app_name: None,
             source_app_icon_file: None,
         }

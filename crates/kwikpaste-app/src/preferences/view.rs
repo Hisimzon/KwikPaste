@@ -63,6 +63,7 @@ mod feedback;
 mod image_text;
 mod ocr_engine;
 mod overview;
+mod remote_sync;
 mod shortcut_page;
 mod translate;
 mod wetype;
@@ -291,6 +292,8 @@ struct Preferences {
     extensions_expanded: std::collections::HashSet<String>,
     /// 侧栏二级菜单打开的扩展页（扩展 id）；只在扩展分类下有值。
     extension_page: Option<String>,
+    /// 侧栏「扩展」下的二级菜单是否展开：默认收起，进入扩展分类时展开，箭头随时切换。
+    extension_nav_open: bool,
     /// 图片文字识别的计数（采集页状态行），打开窗口和收到 `OcrChanged` 时刷新。
     ocr_status: Option<kwikpaste_core::OcrStatus>,
     ocr_refresh: u64,
@@ -300,6 +303,8 @@ struct Preferences {
     /// 扩展页里翻译设置的控件。
     translate: translate::TranslateControls,
     lan_max_image: NumberInputState,
+    /// 同步页顶部的切换和远程同步的控件。
+    remote: remote_sync::RemoteControls,
     icons: gpui::Entity<KpImageCache>,
     /// 全部分组：启动分组下拉与自动归组规则共用，分组变化时刷新。
     groups: Vec<kwikpaste_core::db::models::ClipboardGroup>,
@@ -570,6 +575,8 @@ impl Preferences {
         let lan_state = core_host::core(cx).map(|core| core.lan_sync_state());
         let (translate, translate_subscriptions) =
             translate::TranslateControls::new(&settings, window, cx);
+        let (remote, remote_subscriptions) =
+            remote_sync::RemoteControls::new(&settings, window, cx);
         let subscriptions: Vec<Subscription> = core_events(cx)
             .map(|events| {
                 cx.subscribe_in(&events, window, |this, _, event: &CoreEvent, window, cx| {
@@ -588,6 +595,12 @@ impl Preferences {
                     ) && let Some(core) = core_host::core(cx)
                     {
                         this.lan_state = Some(core.lan_sync_state());
+                        cx.notify();
+                    }
+                    if matches!(event, CoreEvent::RemoteSyncChanged)
+                        && let Some(core) = core_host::core(cx)
+                    {
+                        this.remote.state = Some(core.remote_sync_state());
                         cx.notify();
                     }
                     if matches!(event, CoreEvent::WeTypeChanged) && this.tab == TabId::Extensions {
@@ -638,6 +651,7 @@ impl Preferences {
             ])
             .chain(setting_subscriptions)
             .chain(translate_subscriptions)
+            .chain(remote_subscriptions)
             .collect();
         let mut subscriptions = subscriptions;
         subscriptions.push(cx.observe(&icons, |_, _, cx| cx.notify()));
@@ -659,7 +673,10 @@ impl Preferences {
         subscriptions.push(cx.on_blur(&focus, window, |this, _, cx| this.stop_recording(cx)));
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let _ = view.update(cx, |this, cx| this.commit_focused_input(window, cx));
+            let _ = view.update(cx, |this, cx| {
+                this.commit_focused_input(window, cx);
+                this.abandon_remote_code(cx);
+            });
             true
         });
         let scroll = ScrollHandle::new();
@@ -669,8 +686,9 @@ impl Preferences {
             .flat_map(|section| &section.settings)
             .map(|setting| (setting.id, ScrollAnchor::for_handle(scroll.clone())))
             .collect();
+        let tab = initial_tab();
         let mut preferences = Self {
-            tab: initial_tab(),
+            tab,
             advanced_expanded: Default::default(),
             setting_anchors,
             sidebar_collapsed: settings.appearance.preferences_sidebar_collapsed,
@@ -697,12 +715,14 @@ impl Preferences {
             lan_code_hidden: false,
             extensions_expanded: Default::default(),
             extension_page: None,
+            extension_nav_open: tab == TabId::Extensions,
             ocr_status: None,
             ocr_refresh: 0,
             ocr_support: None,
             lan_name,
             translate,
             lan_max_image,
+            remote,
             icons,
             groups: Vec::new(),
             auto_group_apps: Vec::new(),
@@ -787,6 +807,7 @@ impl Preferences {
             cx,
         );
         self.translate.relabel(&self.settings, window, cx);
+        self.remote.relabel(window, cx);
     }
 
     /// 导入或其它入口更新设置后，同步快照及独立持有状态的控件；下拉、数字框和滑块只同步这次改到的。
@@ -847,6 +868,7 @@ impl Preferences {
         if delta.touches("extensions.translate") {
             self.translate.sync(&self.settings, window, cx);
         }
+        self.remote.sync(&self.settings, delta, window, cx);
         cx.notify();
     }
 
@@ -1021,6 +1043,7 @@ impl Preferences {
         }
         self.lan_name.commit_if_focused(window, cx);
         self.translate.commit_if_focused(window, cx);
+        self.remote.commit_if_focused(window, cx);
     }
 
     /// 结束正在进行的全局快捷键或窗口内按键录制。
@@ -2082,13 +2105,7 @@ impl Preferences {
             .w_full()
             .gap(space(2.))
             .child(if rules.is_empty() {
-                list_tile(tokens)
-                    .px(space(3.))
-                    .py(space(3.))
-                    .kp_text(TextSize::Xs)
-                    .text_color(tokens.text.muted)
-                    .child(i18n::t("preferences:retentionRules.empty"))
-                    .into_any_element()
+                empty_tile(i18n::t("preferences:retentionRules.empty"), tokens)
             } else {
                 list_tile(tokens).children(rows).into_any_element()
             })
@@ -3174,24 +3191,70 @@ impl Preferences {
             group = Some(tab.group);
             let id = tab.id;
             let extensions = id == TabId::Extensions;
-            let selected = id == self.tab && !(extensions && open_extension.is_some());
-            nav = nav.child(
-                nav_item(
-                    id.key().into(),
-                    text::tab_title_of(tab),
-                    tab.icon,
-                    selected,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.navigate_to(id, None, window, cx);
-                })),
-            );
-            if !extensions {
+            let pages = if extensions {
+                extensions::installed_pages(cx)
+            } else {
+                Vec::new()
+            };
+            let submenu_open = self.extension_nav_open && !pages.is_empty();
+            // 二级菜单收起时，打开的扩展页由「扩展」本身显示选中。
+            let selected = id == self.tab && !(open_extension.is_some() && submenu_open);
+            let mut item = nav_item(
+                id.key().into(),
+                text::tab_title_of(tab),
+                tab.icon,
+                selected,
+                false,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.navigate_to(id, None, window, cx);
+            }));
+            if !pages.is_empty() && show_labels {
+                let label = i18n::t(if submenu_open {
+                    "preferences:sidebar.collapseExtensions"
+                } else {
+                    "preferences:sidebar.expandExtensions"
+                });
+                item = item.child(
+                    div()
+                        .id("preferences-extensions-submenu")
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .aria_expanded(submenu_open)
+                        .ml_auto()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(rems(1.5))
+                        .rounded(theme::radius::SM)
+                        .opacity(label_opacity)
+                        .text_color(tokens.text.muted)
+                        .hover(|style| {
+                            style
+                                .bg(tokens.fill.default)
+                                .text_color(tokens.text.primary)
+                        })
+                        .child(
+                            Icon::new(IconName::ChevronDown)
+                                .size(rems(0.875))
+                                .when(!submenu_open, |icon| {
+                                    icon.rotate(gpui::radians(-std::f32::consts::FRAC_PI_2))
+                                }),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.extension_nav_open = !this.extension_nav_open;
+                            cx.notify();
+                        })),
+                );
+            }
+            nav = nav.child(item);
+            if !submenu_open {
                 continue;
             }
             // 已安装的扩展各占一个二级项，点开是它自己的设置页。
-            for extension in extensions::installed_pages(cx) {
+            for extension in pages {
                 let selected = open_extension.as_deref() == Some(extension.as_str());
                 nav = nav.child(
                     nav_item(
@@ -3297,6 +3360,9 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         let opening = self.tab != tab;
+        if opening && self.tab == TabId::Sync {
+            self.abandon_remote_code(cx);
+        }
         self.tab = tab;
         self.extension_page = None;
         self.shortcut_detail = None;
@@ -3329,6 +3395,9 @@ impl Preferences {
         if tab == TabId::Data {
             self.refresh_storage_overview(cx);
         }
+        if tab == TabId::Extensions {
+            self.extension_nav_open = true;
+        }
         if tab == TabId::Extensions && opening {
             self.refresh_extensions(window, cx);
             self.refresh_image_text(cx);
@@ -3356,6 +3425,7 @@ impl Preferences {
         &self,
         setting: &Setting,
         first: bool,
+        hide_title: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -3590,7 +3660,18 @@ impl Preferences {
                 row.flex_col().items_start().gap(space(3.))
             })
             .when(setting.parent.is_some(), |row| row.pl(space(5.)))
-            .child(row_label(title, description, tokens).when(full_width, |label| label.w_full()))
+            .child(
+                row_label(
+                    if hide_title {
+                        Default::default()
+                    } else {
+                        title
+                    },
+                    description,
+                    tokens,
+                )
+                .when(full_width, |label| label.w_full()),
+            )
             .child(
                 div()
                     .flex()
@@ -3723,7 +3804,7 @@ impl Preferences {
                                     .anchor_scroll(
                                         self.setting_anchors.get("sync.lan.devices").cloned(),
                                     )
-                                    .child(self.render_lan_sync(cx))
+                                    .child(self.render_sync_page(cx))
                                     .into_any_element(),
                             );
                             continue;
@@ -3763,6 +3844,26 @@ impl Preferences {
                             continue;
                         }
                     }
+                    let title = if searching {
+                        Some(i18n::t_args(
+                            "preferences:search.group",
+                            &[
+                                ("tab", &text::tab_title(tab.id)),
+                                ("section", &text::section_title(section)),
+                            ],
+                        ))
+                    } else {
+                        let show_titles = if advanced {
+                            tab.sections.len() > 1
+                        } else {
+                            default_sections > 1
+                        };
+                        show_titles.then(|| text::section_title(section))
+                    };
+                    // 分组只有一行、行标题又和分组标题一样时，行里不再重复标题，只留说明。
+                    let hide_row_title = !searching
+                        && visible.len() == 1
+                        && title.as_ref() == Some(&text::setting_title(visible[0]));
                     let mut rows = Vec::with_capacity(visible.len());
                     for (index, setting) in visible.into_iter().enumerate() {
                         let row = if searching && search_navigation_only(setting.control) {
@@ -3789,7 +3890,7 @@ impl Preferences {
                                 tokens,
                             )
                         } else {
-                            self.render_setting(setting, index == 0, window, cx)
+                            self.render_setting(setting, index == 0, hide_row_title, window, cx)
                         };
                         rows.push(
                             div()
@@ -3799,22 +3900,6 @@ impl Preferences {
                                 .into_any_element(),
                         );
                     }
-                    let title = if searching {
-                        Some(i18n::t_args(
-                            "preferences:search.group",
-                            &[
-                                ("tab", &text::tab_title(tab.id)),
-                                ("section", &text::section_title(section)),
-                            ],
-                        ))
-                    } else {
-                        let show_titles = if advanced {
-                            tab.sections.len() > 1
-                        } else {
-                            default_sections > 1
-                        };
-                        show_titles.then(|| text::section_title(section))
-                    };
                     blocks.push(section_block(title, None, rows, tokens));
                 }
             }
@@ -5667,6 +5752,22 @@ fn list_tile(tokens: &SemanticTokens) -> gpui::Div {
         .border_color(tokens.border.subtle)
 }
 
+/// 规则列表还空着时的占位：虚线框里一句灰字，不像一个待填的输入框。
+pub(super) fn empty_tile(text: gpui::SharedString, tokens: &SemanticTokens) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .px(space(3.))
+        .py(space(3.))
+        .rounded(theme::radius::LG)
+        .border_1()
+        .border_dashed()
+        .border_color(tokens.border_disabled)
+        .kp_text(TextSize::Xs)
+        .text_color(tokens.text.muted)
+        .child(text)
+        .into_any_element()
+}
+
 /// 设置分组的卡片：很淡的填充底、细边框、小圆角，行与行之间的分隔线留在卡片内。
 fn section_card(tokens: &SemanticTokens) -> gpui::Div {
     div()
@@ -5709,7 +5810,9 @@ pub(super) fn row_label(
         .gap(space(0.5))
         .flex_1()
         .min_w_0()
-        .child(div().kp_text(TextSize::Sm).child(title))
+        .when(!title.is_empty(), |label| {
+            label.child(div().kp_text(TextSize::Sm).child(title))
+        })
         .when(!description.is_empty(), |label| {
             label.child(
                 div()

@@ -238,8 +238,13 @@ fn customized_settings_round_trip_exactly() {
     expected["clipboard"]["window"]["groupBar"] =
         serde_json::json!(["favorite", "text", "image", "files", "link"]);
     expected["clipboard"]["window"]["groupBarKnowsLink"] = Value::Bool(true);
+    expected["clipboard"]["window"]["smoothScroll"] = Value::from("standard");
     expected["appearance"]["preferencesSidebarCollapsed"] = Value::from(false);
     expected["appearance"]["textSize"] = Value::from("standard");
+    expected["sync"]["remote"] = serde_json::json!({
+        "enabled": false, "text": true, "image": true, "settings": true, "writeClipboard": true,
+        "imageQuality": "high", "maxImageMb": 20, "fullHistory": false
+    });
     expected["extensions"] = serde_json::json!({
         "wetype":{"sendText":true,"sendImage":true,"writeClipboard":true},
         "translate":{"engine":"free","firstLanguage":"","secondLanguage":"","showOnCards":true,"auto":false}
@@ -255,7 +260,9 @@ fn customized_settings_round_trip_exactly() {
     ] {
         update.remove(key);
     }
-    update.insert("promptedVersion".to_owned(), Value::Null);
+    for key in ["promptedVersion", "promptedAt", "failedSilentVersion"] {
+        update.insert(key.to_owned(), Value::Null);
+    }
     assert_eq!(serde_json::to_value(store.snapshot()).unwrap(), expected);
 
     // 夹具的每个叶子都不是默认值，否则它覆盖不到对应字段的取值写法。

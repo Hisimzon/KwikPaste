@@ -52,6 +52,7 @@ pub enum CommandKey {
     StorageCustomUnavailable,
     SyncNotRunning,
     SyncInvalidCode,
+    RemoteInvalidCode,
     SyncWrongCode,
     SyncPairingUnavailable,
     SyncUnreachable,
@@ -62,6 +63,20 @@ pub enum CommandKey {
     SyncNotPaired,
     SyncDeviceNotFound,
     SyncSelfPairing,
+    RemoteNotConfigured,
+    RemoteAlreadyConfigured,
+    RemoteInvalidUrl,
+    RemoteUnreachable,
+    RemoteServerError,
+    RemoteServerToken,
+    RemoteRevoked,
+    RemoteCodeInvalid,
+    RemoteInviterOffline,
+    RemotePairingTimeout,
+    RemoteGroupFull,
+    RemoteRateLimited,
+    RemoteServerOutdated,
+    RemoteIncompatible,
 }
 
 #[cfg(target_os = "windows")]

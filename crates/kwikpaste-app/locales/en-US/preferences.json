@@ -138,6 +138,9 @@
       "uninstallContent": "New images will no longer be recognized; recognized text is kept."
     },
     "retry": "Retry",
+    "settings": "Settings",
+    "stateDisabled": "Disabled",
+    "stateEnabled": "Enabled",
     "translate": {
       "ai": {
         "apiKey": "API key",
@@ -167,16 +170,21 @@
       "cleared": "Translations cleared",
       "description": "Translate text items and show the original and the translation together in the list and the preview.",
       "engine": "Translation engine",
+      "engineDescription": "Automatic tries Volcano, Tencent and Microsoft in turn. Google usually needs a proxy in mainland China.",
       "engines": {
         "ai": "AI endpoint",
-        "free": "Free translation"
+        "free": "Free translation (automatic)",
+        "google": "Google Translate",
+        "microsoft": "Microsoft Translator",
+        "transmart": "Tencent TranSmart",
+        "volc": "Volcano Translate"
       },
       "feature": "Choose Translate in the context menu or press the shortcut. The translation appears under the original and can be copied or pasted on its own. You can also turn on automatic translation, which translates newly copied foreign text into your first language.",
       "firstLanguage": "First language",
       "firstLanguageDescription": "Other languages are translated into it. Text already in it is translated into the second language.",
       "followInterface": "Follow the interface language",
-      "how": "Translation runs in a separate background process that starts when there is work and exits after a minute of inactivity. Free translation uses the web endpoints of Volcano Translate and Tencent TranSmart and needs no account. The AI endpoint works with OpenAI-compatible services, including Ollama on this computer.",
-      "installContent": "Translation sends the text to be translated to a third-party translation service. Free translation currently uses the web endpoints of Volcano Translate and Tencent TranSmart. These are unofficial endpoints and may stop working at any time. The AI endpoint sends text to the address you enter. Items marked as sensitive are never sent. Install it?",
+      "how": "Translation runs in a separate background process that starts when there is work and exits after a minute of inactivity. Free translation uses the web endpoints of Google Translate, Microsoft Translator, Volcano Translate and Tencent TranSmart and needs no account. The AI endpoint works with OpenAI-compatible services, including Ollama on this computer.",
+      "installContent": "Translation sends the text to be translated to a third-party translation service. Free translation currently uses the web endpoints of Google Translate, Microsoft Translator, Volcano Translate and Tencent TranSmart. These are unofficial endpoints and may stop working at any time. The AI endpoint sends text to the address you enter. Items marked as sensitive are never sent. Install it?",
       "installTitle": "Install translation",
       "name": "Translation",
       "privacy": "The text to be translated is sent to the translation service you choose. Items marked as sensitive, and links, email addresses, colors and paths, are never sent. The AI endpoint address and key are stored only on this computer and are not included in backups.",
@@ -195,6 +203,14 @@
       "description": "Exchange copied text and images with WeType (微信输入法) on your phone.",
       "deviceSeparator": ", ",
       "devices": "Devices in the group",
+      "errors": {
+        "busy": "The previous operation hasn't finished yet. Try again in a moment.",
+        "code": "The pairing code is wrong or has expired. Get a new one on your phone.",
+        "network": "Can't reach the WeType server. Retrying automatically.",
+        "restarting": "The sync process is restarting. Try again in a moment.",
+        "service": "The WeType server rejected the request; WeType may have changed its protocol ({{detail}}).",
+        "timeout": "Pairing timed out. Get a new pairing code on your phone and try again."
+      },
       "feature": "Text and images you copy here appear in WeType's clipboard on your phone, and what you copy on the phone comes into KwikPaste, usually within seconds. Your phone needs WeType with this computer linked under 跨设备粘贴传送 (cross-device paste).",
       "how": "Built on an analysis of WeType's cross-device clipboard protocol (the open-source wx-ime-sdk) and runs in a separate background process. It is not an interface provided by Tencent: it may stop working after a WeType update, and Tencent may restrict it.",
       "installContent": "This is an unofficial feature based on an analysis of WeType's protocol, not an interface provided by Tencent. It may stop working after a WeType update, Tencent may restrict it, and synced content passes through Tencent's servers. Install it?",
@@ -549,6 +565,83 @@
     "title": "Export to files",
     "ungrouped": "Include ungrouped records"
   },
+  "remoteSync": {
+    "deviceNameDescription": "The name other devices see, shared by LAN and remote sync.",
+    "devices": {
+      "add": "Add Device",
+      "alone": "No other devices yet. Click Add Device to get a pairing code.",
+      "remove": "Remove",
+      "removeConfirmContent": "It stops sending and receiving synced items. Records already received are kept.",
+      "removeConfirmTitle": "Remove {{name}} from the group?",
+      "removed": "Device removed",
+      "self": "This device",
+      "title": "Devices in the Group"
+    },
+    "enabledOfficial": "Sync through the KwikPaste server. Content is end-to-end encrypted.",
+    "enabledSelfHost": "Sync through your own server. Content is end-to-end encrypted.",
+    "historyUploading": "Uploading full history: {{done}} / {{total}}",
+    "join": {
+      "description": "On a device in the group, open Sync → Remote Sync, click Add Device, then enter the 8-digit code it shows.",
+      "joined": "Joined the sync group",
+      "ok": "Join",
+      "placeholder": "8-digit code",
+      "title": "Join with a Pairing Code"
+    },
+    "official": {
+      "imageNote": "Compressed and sent to online devices only",
+      "short": "Text kept {{hours}} h · images relayed live only · end-to-end encrypted",
+      "summary": "Syncs new copies and settings only: text is kept for {{hours}} hours so offline devices catch up; images are compressed and relayed live, never stored. Content is end-to-end encrypted, so the server can't read it."
+    },
+    "pairing": {
+      "code": "Pairing code {{code}}",
+      "hint": "Enter it on another device under Join a Sync Group. Valid until {{time}}."
+    },
+    "selfHost": {
+      "guide": "Deploy the Server",
+      "guideOpen": "Setup Guide",
+      "summary": "Run the KwikPaste sync server with Docker on your own server or NAS. You choose image quality and size, and can sync your whole history. Content is end-to-end encrypted.",
+      "token": "Server Token",
+      "tokenDescription": "Printed in the server's startup log and saved as server-token in its data folder.",
+      "tokenPlaceholder": "Created on the server's first start",
+      "url": "Server Address",
+      "urlPlaceholder": "https://sync.example.com",
+      "urlRequired": "Enter the server address"
+    },
+    "server": {
+      "leave": "Leave Group",
+      "leaveConfirmContent": "This device stops syncing with the group. Records already received are kept.",
+      "leaveConfirmTitle": "Leave the sync group?",
+      "left": "Left the sync group",
+      "official": "Official Server",
+      "selfHost": "Self-Hosted Server",
+      "title": "Server"
+    },
+    "setup": {
+      "create": "Create",
+      "createDescription": "Start a group on this device, then join from other devices with a pairing code.",
+      "created": "Sync group created",
+      "createTitle": "Create a Sync Group",
+      "join": "Join",
+      "joinDescription": "Enter the pairing code shown on any device in the group.",
+      "joinTitle": "Join a Sync Group"
+    },
+    "starting": "Starting remote sync",
+    "status": {
+      "connected": "Connected",
+      "connectedAt": "Connected · last synced {{time}}",
+      "connecting": "Connecting to the server",
+      "imageQuota": "The server quota is used up until {{time}}. Some items won't sync until then.",
+      "offline": "Can't reach the server: {{reason}}",
+      "paused": "Remote sync is off",
+      "rateLimited": "Too many requests. Retrying at {{time}}",
+      "revoked": "This device is no longer in the group",
+      "serverToken": "The server token is incorrect"
+    },
+    "views": {
+      "lan": "LAN Sync",
+      "remote": "Remote Sync"
+    }
+  },
   "retentionConfirm": {
     "content": "This policy will permanently delete {{count}} records. Save it?",
     "title": "Change retention policy"
@@ -750,7 +843,7 @@
       },
       "actions": {
         "deleteConfirm": {
-          "description": "Favorited and pinned records follow their own switches below.",
+          "description": "Favorited and pinned records have their own switches under More options.",
           "title": "Confirm Regular Deletes"
         },
         "deleteFavoriteConfirm": {
@@ -1364,6 +1457,40 @@
             "description": "When off, received items only go to history.",
             "title": "Copy Received Items to Clipboard"
           }
+        },
+        "remote": {
+          "enabled": {
+            "title": "Remote Sync"
+          },
+          "fullHistory": {
+            "description": "Includes favorites, pins, notes and deletions. Turning it on first uploads this device's whole history.",
+            "title": "Sync Full History"
+          },
+          "image": {
+            "title": "Sync Images"
+          },
+          "imageQuality": {
+            "description": "Original is sharpest; Saver uses the least space and traffic.",
+            "options": {
+              "high": "High",
+              "original": "Original",
+              "saver": "Saver"
+            },
+            "title": "Image Quality"
+          },
+          "maxImageMb": {
+            "title": "Image Size Limit"
+          },
+          "settings": {
+            "description": "Devices in the group share one set of preferences. Shortcuts sync only between devices on the same OS.",
+            "title": "Sync Settings"
+          },
+          "text": {
+            "title": "Sync Text"
+          },
+          "writeClipboard": {
+            "title": "Copy Received Items to Clipboard"
+          }
         }
       },
       "window": {
@@ -1404,6 +1531,16 @@
             "preserve": "Keep Last Selection"
           },
           "title": "Range on Open"
+        },
+        "smoothScroll": {
+          "description": "How the list glides when you turn the mouse wheel; slower feels smoother. Off when the system turns animations off.",
+          "options": {
+            "fast": "Fast",
+            "off": "Off",
+            "slow": "Slow",
+            "standard": "Default"
+          },
+          "title": "Smooth Scrolling"
         }
       }
     },
@@ -1505,7 +1642,9 @@
   },
   "sidebar": {
     "collapse": "Collapse Sidebar",
-    "expand": "Expand Sidebar"
+    "collapseExtensions": "Collapse Extensions",
+    "expand": "Expand Sidebar",
+    "expandExtensions": "Expand Extensions"
   },
   "status": {
     "alwaysOn": "Default",

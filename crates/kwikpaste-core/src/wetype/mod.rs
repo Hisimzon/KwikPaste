@@ -152,19 +152,28 @@ impl WeTypeService {
                 self.names.update(&devices)?;
                 let identity_dropped = !paired && self_name.is_empty();
                 self.ready.store(true, Ordering::Release);
-                *lock(&self.state) = WeTypeState {
+                let next = WeTypeState {
                     running: true,
                     paired,
                     self_name,
                     devices,
                     error: error.clone(),
                 };
+                // 扩展每次定时刷新都会上报一遍，没变就不让界面重绘。
+                let changed = {
+                    let mut state = lock(&self.state);
+                    let changed = *state != next;
+                    *state = next;
+                    changed
+                };
                 if let Some(error) = error {
                     complete(&self.unpair, Err(error));
                 } else if identity_dropped {
                     complete(&self.unpair, Ok(()));
                 }
-                core.events.emit(CoreEvent::WeTypeChanged);
+                if changed {
+                    core.events.emit(CoreEvent::WeTypeChanged);
+                }
             }
             Event::PairResult { ok, error } => {
                 complete(&self.pair, outcome(ok, error));
@@ -176,12 +185,13 @@ impl WeTypeService {
                 content,
             } => {
                 // 本机官方客户端上传的是这台电脑自己的复制，监听已经记过，不再记一遍。
-                let own_client = from_name == crate::sync::default_device_name();
-                self.names.update(&[WeTypeDevice {
+                let own_client = official_client_name().is_some_and(|name| name == from_name);
+                if self.names.update(&[WeTypeDevice {
                     uin: from_uin,
                     name: from_name,
-                }])?;
-                core.events.emit(CoreEvent::WeTypeChanged);
+                }])? {
+                    core.events.emit(CoreEvent::WeTypeChanged);
+                }
                 self.receive(core, from_uin, content, own_client).await?;
                 // 成功提交或明确跳过才确认；失败使监督器重启，SDK 从持久化待收记录重投。
                 self.send(Command::Acknowledge)?;
@@ -250,6 +260,8 @@ impl WeTypeService {
                 write_clipboard: options.write_clipboard && !official_client_running(core),
                 max_image_bytes: WETYPE_MAX_IMAGE_BYTES,
                 allow_jpeg: true,
+                allow_webp: false,
+                captured_at: None,
             },
         )
         .await?;
@@ -438,6 +450,8 @@ impl Core {
 
     /// 等待 PairResult，最多 90 秒；UI 可在任何执行器调用，不需要 tokio 上下文。
     pub async fn wetype_pair(&self, code: String) -> Result<()> {
+        // 手机上的配对码常被读成「123 456」输入。
+        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err(anyhow::anyhow!("pairing code must contain six digits").into());
         }
@@ -541,7 +555,36 @@ pub(crate) fn official_client_running(core: &CoreInner) -> bool {
     core.platform().process_running(OFFICIAL_CLIENT_PROCESS)
 }
 
-fn is_official_client_exe(path: &Path) -> bool {
+/// 本机官方客户端在设备组里的名字。Windows 版取的是 DNS 主机名（大小写和长度原样），
+/// 改过电脑名的机器上它和全大写、截到 15 字符的 `COMPUTERNAME` 不一样。
+#[cfg(target_os = "windows")]
+fn official_client_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+
+    let mut buffer = [0u16; 64];
+    let mut len = buffer.len() as u32;
+    // SAFETY: 缓冲区有 len 个 u16；成功时 len 改写为写入的字符数，不含结尾的 0。
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            buffer.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    buffer.get(..len as usize).map(String::from_utf16_lossy)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn official_client_name() -> Option<String> {
+    Some(crate::sync::default_device_name())
+}
+
+pub(crate) fn is_official_client_exe(path: &Path) -> bool {
     path.to_string_lossy()
         .to_ascii_lowercase()
         .replace('/', "\\")
