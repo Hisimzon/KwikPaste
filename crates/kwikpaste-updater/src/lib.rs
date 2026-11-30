@@ -229,8 +229,8 @@ impl Updater {
         &self.0.extensions
     }
 
-    /// 开始后台调度（重复调用无效）：清理上次更新留下的临时文件，8 秒后检查并发布状态（顺带拉公告），
-    /// 之后每小时维护扩展、统计与检查；已下载的静默更新每分钟等一次空闲（见 [`scheduler`]）。
+    /// 开始后台调度（重复调用无效）：清理更新临时文件，启动 8 秒后开始每小时维护扩展、统计与公告。
+    /// 应用版本更新检查已关闭；扩展更新仍由此调度器维护。
     pub fn start(&self) {
         let mut scheduler = lock(&self.0.scheduler);
         if scheduler.is_some() {
@@ -241,7 +241,6 @@ impl Updater {
         *scheduler = Some(self.0.core.runtime().spawn(async move {
             updater.clean_leftovers();
             tokio::time::sleep(scheduler::INITIAL_DELAY).await;
-            let mut last_success = None;
             let mut checks = tokio::time::interval(scheduler::TICK);
             let mut idle = tokio::time::interval(scheduler::IDLE_POLL);
             checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -250,13 +249,12 @@ impl Updater {
                 tokio::select! {
                     _ = checks.tick() => {
                         updater.0.extensions.schedule_daily();
-                        if scheduler::check_due(last_success, Utc::now()) {
-                            if updater.run_auto_check().await {
-                                last_success = Some(Utc::now());
-                            }
-                        } else {
-                            usage::schedule(&updater.0.core, &updater.0.usage);
-                        }
+                        usage::schedule(&updater.0.core, &updater.0.usage);
+                        announcement::schedule(
+                            &updater.0.core,
+                            &updater.0.announcements,
+                            &updater.0.ui,
+                        );
                     }
                     _ = idle.tick(), if updater.silent_ready_version().is_some() => {
                         // 交接会 stop() 调度器，另起任务避免把交接自身取消在关库中途。
@@ -450,7 +448,8 @@ impl Updater {
         installed.map_err(AppError::Other)
     }
 
-    /// 自动检查成功返回 true：可静默更新就后台下载验签，不记录提示版本或显示徽标；否则沿用每版本提示一次。
+    /// 测试自动更新路径；正式应用不再启动或调用此路径。
+    #[cfg(test)]
     async fn run_auto_check(&self) -> bool {
         let status = match self.check_inner(true).await {
             Ok(status) => status,

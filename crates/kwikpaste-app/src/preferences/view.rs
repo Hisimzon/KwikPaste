@@ -1672,7 +1672,6 @@ impl Preferences {
                             log::warn!("could not reopen onboarding: {error:#}");
                         }
                     }
-                    "about.checkUpdates" => crate::platform::updater::check_now(cx),
                     "about.website" => cx.open_url(text::WEBSITE_URL),
                     "about.github" => cx.open_url(text::REPOSITORY_URL),
                     "diagnostics.reportProblem" => this.report_problem(window, cx),
@@ -3425,15 +3424,6 @@ impl Preferences {
                 ))
             )
             .into();
-        }
-        if setting.id == "about.checkUpdates" {
-            let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-            let portable = core_host::core(cx).is_some_and(|core| core.paths().is_portable());
-            description = if portable {
-                format!("{version} · {}", i18n::t("preferences:about.portable")).into()
-            } else {
-                version.into()
-            };
         }
         let path = setting.path;
         let settings_json = values::to_json(&self.settings);

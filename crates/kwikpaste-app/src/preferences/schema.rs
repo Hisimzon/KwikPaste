@@ -1220,13 +1220,6 @@ fn about_sections() -> Vec<Section> {
             ],
         },
         Section {
-            id: "updates",
-            settings: vec![
-                Setting::new("about.checkUpdates", Control::Action { danger: false })
-                    .keywords(&["update", "version"]),
-            ],
-        },
-        Section {
             id: "diagnostics",
             settings: vec![
                 Setting::new(

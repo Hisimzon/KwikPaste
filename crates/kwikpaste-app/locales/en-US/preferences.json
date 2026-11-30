@@ -739,10 +739,6 @@
     },
     "settings": {
       "about": {
-        "checkUpdates": {
-          "controlLabel": "Check",
-          "title": "Current Version"
-        },
         "github": {
           "controlLabel": "Open",
           "title": "Source Code"

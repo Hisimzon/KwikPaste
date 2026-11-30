@@ -294,22 +294,6 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// 手动检查更新（偏好设置的「检查更新」）：先以「正在检查」打开或唤起更新窗，结果回来后在窗里展示。
-/// 正在下载或安装时只唤起窗口，不打断。
-pub fn check_now(cx: &mut App) {
-    let Some(status) = updater(cx).map(Updater::status) else {
-        log::warn!("the updater is unavailable; the manual update check was skipped");
-        return;
-    };
-    open_update_window(status, cx);
-    if let Some(view) = cx
-        .try_global::<UpdateWindowHost>()
-        .map(|host| host.view.clone())
-    {
-        view.update(cx, |view, cx| view.check(cx));
-    }
-}
-
 /// 开发自测：不请求网络，先像手动检查那样开「正在检查」的紧凑窗，再以一个固定候选版本换成带说明的更新窗。
 pub fn selftest_update_window(cx: &mut App) {
     let Some(updater) = updater(cx) else {
