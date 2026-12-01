@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-#[cfg(test)]
 use chrono::{DateTime, TimeDelta, Utc};
 
 pub(crate) const INITIAL_DELAY: Duration = Duration::from_secs(8);
