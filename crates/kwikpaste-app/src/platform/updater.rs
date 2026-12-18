@@ -14,10 +14,10 @@ use std::time::Duration;
 use async_channel::Sender;
 use futures::channel::oneshot;
 use gpui::{
-    Animation, AnimationExt as _, App, AppContext as _, AsyncApp, Context, Entity, Global,
-    ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowBounds, WindowOptions, div, img,
-    prelude::FluentBuilder as _, pulsating_between, px, relative, size,
+    Animation, AnimationExt as _, App, AppContext as _, AsyncApp, Bounds, Context, DisplayId,
+    Entity, Global, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds,
+    WindowOptions, div, img, prelude::FluentBuilder as _, pulsating_between, px, relative, size,
 };
 use kwikpaste_ui::theme::TextSize;
 use kwikpaste_ui::{Button, KpStyled as _, theme};
@@ -26,8 +26,6 @@ use kwikpaste_updater::{
     AnnouncementOutcome, AnnouncementPrompt, DownloadProgress, HandoffHost, HostFuture,
     UpdateMetadata, UpdateStatus, Updater, UpdaterUi,
 };
-#[cfg(target_os = "windows")]
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::panel::{PanelCommand, Trigger, TriggerSource};
 use super::{hotkey, instance, tray};
@@ -216,7 +214,7 @@ pub fn pending_update(cx: &App) -> Option<&UpdateMetadata> {
 }
 
 /// 面板徽标直接展示待更新状态，不重新发起检查；下载、安装状态仍从更新器取得。
-pub fn open_pending_update(cx: &mut App) {
+pub fn open_pending_update(window: &Window, cx: &mut App) {
     let Some(status) = updater(cx).map(Updater::status) else {
         return;
     };
@@ -226,7 +224,7 @@ pub fn open_pending_update(cx: &mut App) {
             cx,
             PanelCommand::Hide(Trigger::now(TriggerSource::OutsideClick)),
         );
-        open_update_window(status, cx);
+        open_update_window(status, window.display(cx).map(|display| display.id()), cx);
     }
 }
 
@@ -271,6 +269,15 @@ pub fn start(cx: &mut App) {
     cx.set_global(UpdateStateHost(update_state));
     created.start();
     cx.set_global(UpdaterHost(created));
+    cx.on_window_closed(|cx, closed_id| {
+        if cx
+            .try_global::<UpdateWindowHost>()
+            .is_some_and(|host| host.handle.window_id() == closed_id)
+        {
+            let _ = cx.remove_global::<UpdateWindowHost>();
+        }
+    })
+    .detach();
     cx.on_app_quit(|cx| {
         if let Some(updater) = updater(cx) {
             updater.stop();
@@ -300,7 +307,17 @@ pub fn selftest_update_window(cx: &mut App) {
         return;
     };
     let mut status = updater.status();
-    open_update_window(status.clone(), cx);
+    let primary = cx.primary_display().map(|display| display.id());
+    let secondary = cx
+        .displays()
+        .into_iter()
+        .map(|display| display.id())
+        .find(|id| Some(*id) != primary);
+    open_update_window(status.clone(), primary, cx);
+    // 双屏时先模拟从另一屏再次点击，随后检查内容变高时是否仍留在那里。
+    if secondary.is_some() {
+        open_update_window(status.clone(), secondary, cx);
+    }
     status.update = Some(UpdateMetadata {
         current_version: status.current_version.clone(),
         version: "9.9.9-selftest".to_owned(),
@@ -314,13 +331,22 @@ pub fn selftest_update_window(cx: &mut App) {
         downloaded: false,
         release_notes_url: "https://example.invalid/selftest".to_owned(),
     });
-    open_update_window(status, cx);
+    open_update_window(status, None, cx);
+    let expected = secondary.or(primary);
+    if let Some(handle) = cx.try_global::<UpdateWindowHost>().map(|host| host.handle) {
+        let _ = handle.update(cx, |_, window, _| {
+            window.on_next_frame(move |window, cx| {
+                let actual = window.display(cx).map(|display| display.id());
+                log::info!("update window selftest: primary={primary:?} expected={expected:?} actual={actual:?}");
+            });
+        });
+    }
 }
 
 /// 自测更新流程展示真实检查结果；下载与安装仍由调用方驱动，确保 UI 和 updater 共用同一状态。
 #[cfg(feature = "e2e-overrides")]
 pub fn selftest_update_window_status(cx: &mut App, status: UpdateStatus) {
-    open_update_window(status, cx);
+    open_update_window(status, None, cx);
 }
 
 /// 开发自测：展示公告按钮顺序，不打开真实链接。
@@ -474,7 +500,11 @@ struct Ui {
 }
 
 enum UiRequest {
-    IdleDuration(oneshot::Sender<Option<Duration>>),
+    SilentInstallAllowed(oneshot::Sender<bool>),
+    SilentProgress {
+        version: String,
+        progress: Option<f32>,
+    },
     Extensions(Vec<ExtensionStatus>),
     Update(Box<UpdateStatus>),
     Prompt(Box<UpdateStatus>),
@@ -482,19 +512,29 @@ enum UiRequest {
 }
 
 impl UpdaterUi for Ui {
-    fn idle_duration(&self) -> HostFuture<'_, Option<Duration>> {
+    fn silent_install_allowed(&self) -> HostFuture<'_, bool> {
         Box::pin(async move {
             let (reply, result) = oneshot::channel();
             if self
                 .requests
-                .send(UiRequest::IdleDuration(reply))
+                .send(UiRequest::SilentInstallAllowed(reply))
                 .await
                 .is_err()
             {
-                return None;
+                return false;
             }
-            result.await.unwrap_or(None)
+            result.await.unwrap_or(false)
         })
+    }
+
+    fn silent_progress(&self, version: &str, progress: Option<f32>) {
+        let request = UiRequest::SilentProgress {
+            version: version.to_owned(),
+            progress,
+        };
+        if self.requests.try_send(request).is_err() {
+            log::debug!("the update progress window is no longer available");
+        }
     }
 
     fn extensions_changed(&self, status: Vec<ExtensionStatus>) {
@@ -573,19 +613,13 @@ impl Global for UpdateWindowHost {}
 
 fn serve_ui(request: UiRequest, cx: &mut App) {
     match request {
-        UiRequest::IdleDuration(reply) => {
-            let idle = if any_app_window_visible() {
-                None
-            } else {
-                match kwikpaste_os::idle::duration() {
-                    Ok(duration) => Some(duration),
-                    Err(err) => {
-                        log::warn!("system idle time is unavailable: {err}");
-                        None
-                    }
-                }
-            };
-            let _ = reply.send(idle);
+        UiRequest::SilentInstallAllowed(reply) => {
+            let toast = crate::update_toast::native_id(cx);
+            let _ =
+                reply.send(!any_app_window_visible_except(toast) && !foreground_is_fullscreen());
+        }
+        UiRequest::SilentProgress { version, progress } => {
+            crate::update_toast::set(&version, progress, cx);
         }
         UiRequest::Extensions(status) => {
             if let Some(state) = cx
@@ -611,7 +645,7 @@ fn serve_ui(request: UiRequest, cx: &mut App) {
         }
         UiRequest::Prompt(status) => {
             if status.supported && status.install_kind.is_managed() && status.update.is_some() {
-                open_update_window(*status, cx);
+                open_update_window(*status, None, cx);
             }
         }
         UiRequest::Progress(progress) => {
@@ -628,41 +662,63 @@ fn serve_ui(request: UiRequest, cx: &mut App) {
     }
 }
 
-/// 枚举本进程的原生顶层窗口，覆盖 GPUI 窗口以及后台线程打开的系统对话框。
+#[cfg(target_os = "macos")]
+use kwikpaste_os::mac::trigger_pause::foreground_is_fullscreen;
+#[cfg(target_os = "windows")]
+use kwikpaste_os::win::trigger_pause::foreground_is_fullscreen;
+
 #[cfg(target_os = "windows")]
 pub(super) fn any_app_window_visible() -> bool {
+    any_app_window_visible_except(None)
+}
+
+/// 枚举本进程的原生顶层窗口，覆盖 GPUI 窗口以及后台线程打开的系统对话框；`ignored`（HWND）不算。
+#[cfg(target_os = "windows")]
+fn any_app_window_visible_except(ignored: Option<isize>) -> bool {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
     };
 
+    struct Search {
+        ignored: Option<isize>,
+        visible: bool,
+    }
+
     unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> i32 {
+        // SAFETY: data 指向本次同步枚举期间存活的 Search。
+        let search = unsafe { &mut *(data as *mut Search) };
         let mut process = 0;
         // SAFETY: EnumWindows 提供有效窗口，输出指针指向栈上的 u32。
         unsafe { GetWindowThreadProcessId(window, &mut process) };
-        if process == std::process::id() && unsafe { IsWindowVisible(window) } != 0 {
-            // SAFETY: data 指向本次同步枚举期间存活的 bool。
-            unsafe { *(data as *mut bool) = true };
+        if process == std::process::id()
+            && search.ignored != Some(window as isize)
+            && unsafe { IsWindowVisible(window) } != 0
+        {
+            search.visible = true;
         }
         1
     }
 
-    let mut visible = false;
-    // SAFETY: 回调不保留指针，visible 在同步枚举完成前一直有效。
-    if unsafe { EnumWindows(Some(visit), (&mut visible as *mut bool) as LPARAM) } == 0 {
+    let mut search = Search {
+        ignored,
+        visible: false,
+    };
+    // SAFETY: 回调不保留指针，search 在同步枚举完成前一直有效。
+    if unsafe { EnumWindows(Some(visit), (&mut search as *mut Search) as LPARAM) } == 0 {
         log::warn!(
             "could not enumerate application windows: {}",
             std::io::Error::last_os_error()
         );
         return true;
     }
-    visible
+    search.visible
 }
 
 /// 在主线程查询 NSApplication 的全部窗口，包含 NSAlert、面板及编辑器；状态栏图标自己的
-/// `NSStatusBarWindow` 一直可见，不算。
+/// `NSStatusBarWindow` 一直可见，不算，`ignored`（窗口号）也不算。
 #[cfg(target_os = "macos")]
-fn any_app_window_visible() -> bool {
+fn any_app_window_visible_except(ignored: Option<isize>) -> bool {
     use objc2::runtime::{AnyClass, NSObjectProtocol};
 
     let Some(main_thread) = objc2::MainThreadMarker::new() else {
@@ -674,112 +730,114 @@ fn any_app_window_visible() -> bool {
         .windows()
         .iter()
         .any(|window| {
-            window.isVisible() && status_bar.is_none_or(|class| !window.isKindOfClass(class))
+            window.isVisible()
+                && ignored != Some(window.windowNumber())
+                && status_bar.is_none_or(|class| !window.isKindOfClass(class))
         })
 }
 
-fn open_update_window(status: UpdateStatus, cx: &mut App) {
-    if let Some((view, handle)) = cx
+/// 手动打开跟随发起窗口。异步结果改变窗高时，沿用更新窗此时所在的屏幕。
+fn open_update_window(status: UpdateStatus, requested: Option<DisplayId>, cx: &mut App) {
+    if let Some(view) = cx
         .try_global::<UpdateWindowHost>()
-        .map(|host| (host.view.clone(), host.handle))
+        .map(|host| host.view.clone())
     {
-        let reopen = view.update(cx, |view, cx| view.set_status(status.clone(), cx));
-        if reopen {
-            reopen_update_window(status, cx);
-        } else {
-            raise_update_window(handle, cx);
-        }
+        let height_changed = view.update(cx, |view, cx| view.set_status(status, cx));
+        show_update_window(view, requested, height_changed, cx);
         return;
     }
-    open_new_update_window(status, cx);
-}
 
-fn reopen_update_window(status: UpdateStatus, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<UpdateWindowHost>().map(|host| host.handle) {
-        // 关窗时 `open_new_update_window` 登记的回调已经移除了宿主，这里不能再移除一次。
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    }
-    open_new_update_window(status, cx);
-}
-
-fn open_new_update_window(status: UpdateStatus, cx: &mut App) {
     let Some(updater) = updater(cx).cloned() else {
         return;
     };
     let Some(requests) = cx.try_global::<UiBus>().map(|bus| bus.requests.clone()) else {
         return;
     };
-    let height = update_window_height(&status, i18n::language());
+    let view = cx.new(|cx| {
+        cx.observe_global::<super::material::WindowMaterial>(|_, cx| cx.notify())
+            .detach();
+        UpdateWindow::new(updater, status, requests)
+    });
+    show_update_window(view, requested, false, cx);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UpdatePlacement {
+    Raise,
+    Center(Option<DisplayId>),
+}
+
+/// 同屏重复点击不挪动用户拖过的窗口。没有发起窗口时，只在首次打开时回退到主屏。
+fn update_placement(
+    requested: Option<DisplayId>,
+    current: Option<DisplayId>,
+    height_changed: bool,
+) -> UpdatePlacement {
+    if height_changed || requested.is_some() && requested != current {
+        UpdatePlacement::Center(requested.or(current))
+    } else {
+        UpdatePlacement::Raise
+    }
+}
+
+/// 跨屏或更换窗高时只替换原生窗口，保留正在检查、下载或安装的实体与回调。
+fn show_update_window(
+    view: Entity<UpdateWindow>,
+    requested: Option<DisplayId>,
+    height_changed: bool,
+    cx: &mut App,
+) {
+    let previous = cx.try_global::<UpdateWindowHost>().map(|host| host.handle);
+    let placement = previous.and_then(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                let current = window.display(cx).map(|display| display.id());
+                let placement = update_placement(requested, current, height_changed);
+                if placement == UpdatePlacement::Raise {
+                    crate::preferences::view::bring_window_to_front(window, cx);
+                }
+                placement
+            })
+            .ok()
+    });
+    let UpdatePlacement::Center(display_id) =
+        placement.unwrap_or(UpdatePlacement::Center(requested))
+    else {
+        return;
+    };
+    let height = view.read(cx).height;
+    let window_size = size(
+        px(520.),
+        px(update_window_height_px(height)) + kwikpaste_ui::TITLE_BAR_HEIGHT,
+    );
+    // Windows 用 display_id 选择坐标对应的 DPI，和居中计算必须指向同一块屏幕。
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(
-            size(
-                px(520.),
-                px(update_window_height_px(height)) + kwikpaste_ui::TITLE_BAR_HEIGHT,
-            ),
+        display_id,
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            display_id,
+            window_size,
             cx,
-        )),
+        ))),
         titlebar: Some(kwikpaste_ui::titlebar_options(t("common:update.title"))),
         focus: false,
         ..Default::default()
     };
     match crate::platform::open_window(options, cx, |window, cx| {
-        crate::platform::reveal_after_first_frame(window, cx, |window, _| {
-            raise_update_window_in_place(window);
+        view.update(cx, |view, _| view.window_title.clear());
+        crate::platform::reveal_after_first_frame(window, cx, |window, cx| {
+            crate::preferences::view::bring_window_to_front(window, cx);
         });
-        cx.new(|_| UpdateWindow::new(updater.clone(), status, requests))
+        view
     }) {
         Ok((handle, view)) => {
             cx.set_global(UpdateWindowHost { handle, view });
-            let window_id = handle.window_id();
-            cx.on_window_closed(move |cx, closed_id| {
-                if closed_id != window_id {
-                    return;
-                }
-                let is_update_window = cx
-                    .try_global::<UpdateWindowHost>()
-                    .is_some_and(|host| host.handle.window_id() == closed_id);
-                if is_update_window {
-                    let _ = cx.remove_global::<UpdateWindowHost>();
-                }
-            })
-            .detach();
+            if let Some(previous) = previous {
+                let _ = previous.update(cx, |_, window, _| window.remove_window());
+            }
         }
         Err(err) => log::warn!("update window could not be opened: {err:#}"),
     }
 }
-
-fn raise_update_window(handle: gpui::AnyWindowHandle, cx: &mut App) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Err(err) = handle.update(cx, |_, window, _| {
-            raise_update_window_in_place(window);
-        }) {
-            log::debug!("the update window could not be raised: {err:#}");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    let _ = (handle, cx);
-}
-
-#[cfg(target_os = "windows")]
-fn raise_update_window_in_place(window: &Window) {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return;
-    };
-    if !kwikpaste_os::win::keyboard::swallow_marked_alt(std::time::Duration::from_millis(50)) {
-        log::debug!("the keyboard hook did not confirm the marked Alt for the update window");
-        return;
-    }
-    if !kwikpaste_os::win::set_foreground(handle.hwnd.get()) {
-        log::debug!("SetForegroundWindow did not accept the update window");
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn raise_update_window_in_place(_: &Window) {}
 
 struct UpdateWindow {
     updater: Updater,
@@ -857,9 +915,15 @@ impl UpdateWindow {
                 view.checking = false;
                 match result {
                     Ok(status) => {
-                        let reopen = view.set_status(status.clone(), cx);
-                        if reopen {
-                            cx.defer(move |cx| reopen_update_window(status, cx));
+                        if view.set_status(status, cx) {
+                            let id = cx.entity_id();
+                            cx.defer(move |cx| {
+                                if let Some(host) = cx.try_global::<UpdateWindowHost>()
+                                    && host.view.entity_id() == id
+                                {
+                                    show_update_window(host.view.clone(), None, true, cx);
+                                }
+                            });
                         }
                     }
                     Err(err) => {
@@ -1257,10 +1321,7 @@ impl Render for UpdateWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::platform::material::shell_surface(
-                cx,
-                tokens.surface.panel,
-            ))
+            .bg(super::material::preferences_surface(cx))
             .text_color(tokens.text.primary)
             .child(kwikpaste_ui::TitleBar::new().title(window_title))
             .child(body)
@@ -1276,6 +1337,39 @@ impl Global for UiBus {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_update_follows_the_requesting_display_and_reuses_the_same_window() {
+        let left = Some(DisplayId::new(10));
+        let right = Some(DisplayId::new(20));
+        assert_eq!(
+            update_placement(left, right, false),
+            UpdatePlacement::Center(left)
+        );
+        assert_eq!(
+            update_placement(right, left, true),
+            UpdatePlacement::Center(right)
+        );
+        assert_eq!(update_placement(left, left, false), UpdatePlacement::Raise);
+        assert_eq!(
+            update_placement(left, None, false),
+            UpdatePlacement::Center(left)
+        );
+    }
+
+    #[test]
+    fn asynchronous_update_preserves_the_display_when_release_notes_change_height() {
+        let left = Some(DisplayId::new(10));
+        assert_eq!(
+            update_placement(None, left, true),
+            UpdatePlacement::Center(left)
+        );
+        assert_eq!(update_placement(None, left, false), UpdatePlacement::Raise);
+        assert_eq!(
+            update_placement(None, None, true),
+            UpdatePlacement::Center(None)
+        );
+    }
 
     #[test]
     fn release_notes_choose_the_requested_language() {

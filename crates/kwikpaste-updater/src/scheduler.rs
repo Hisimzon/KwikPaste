@@ -6,9 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 
 pub(crate) const INITIAL_DELAY: Duration = Duration::from_secs(8);
 pub(crate) const TICK: Duration = Duration::from_secs(60 * 60);
-pub(crate) const IDLE_POLL: Duration = Duration::from_secs(60);
-pub(crate) const INSTALL_IDLE: Duration = Duration::from_secs(10 * 60);
-#[cfg(test)]
+
 const CHECK_INTERVAL: TimeDelta = TimeDelta::hours(6);
 const SILENT_GRACE: TimeDelta = TimeDelta::days(3);
 const REPROMPT_AFTER: TimeDelta = TimeDelta::days(3);

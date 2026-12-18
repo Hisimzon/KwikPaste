@@ -38,6 +38,8 @@ pub struct General {
     pub tray_click: TrayClick,
     /// macOS Dock / Windows 任务栏图标。
     pub dock_icon: bool,
+    /// 离线模式：不连任何外网（更新、统计、公告、扩展目录、反馈、远程同步、翻译、微信输入法）；局域网同步照常。
+    pub offline_mode: bool,
 }
 
 impl Default for General {
@@ -48,6 +50,7 @@ impl Default for General {
             tray_icon: true,
             tray_click: TrayClick::Clipboard,
             dock_icon: false,
+            offline_mode: false,
         }
     }
 }
@@ -179,13 +182,24 @@ pub struct Shortcuts {
     pub pause_app_ids: Vec<String>,
     /// 全局：修饰键 + 数字直接粘贴历史记录，不唤起剪贴板窗口。默认关闭。
     pub quick_paste: QuickPaste,
+    /// 全局：截图、截图识字、截图翻译。只在截图扩展装好并启用时注册；空字符串表示停用。
+    pub screenshot: String,
+    pub screenshot_ocr: String,
+    pub screenshot_translate: String,
 }
 
 impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             panel: BTreeMap::new(),
-            open_clipboard: "Alt+C".into(),
+            // macOS 在密码框等安全输入状态下不派发只带 ⌥ 的热键；完整设置首次启动即落盘，
+            // 这里只影响新装与恢复默认。
+            open_clipboard: if cfg!(target_os = "macos") {
+                "Control+Alt+C"
+            } else {
+                "Alt+C"
+            }
+            .into(),
             open_preference: "Alt+X".into(),
             paste_plain: String::new(),
             win_v: false,
@@ -194,6 +208,25 @@ impl Default for Shortcuts {
             pause_in_fullscreen: true,
             pause_app_ids: Vec::new(),
             quick_paste: QuickPaste::default(),
+            // 同 open_clipboard：macOS 不用只带 ⌥ 的组合。
+            screenshot: if cfg!(target_os = "macos") {
+                "Control+Alt+A"
+            } else {
+                "Alt+A"
+            }
+            .into(),
+            screenshot_ocr: if cfg!(target_os = "macos") {
+                "Control+Alt+O"
+            } else {
+                "Alt+Shift+O"
+            }
+            .into(),
+            screenshot_translate: if cfg!(target_os = "macos") {
+                "Control+Alt+T"
+            } else {
+                "Alt+Shift+T"
+            }
+            .into(),
         }
     }
 }
@@ -1181,6 +1214,18 @@ pub struct Update {
 pub struct ExtensionSettings {
     pub wetype: WeTypeSettings,
     pub translate: TranslateSettings,
+    pub screenshot: ScreenshotSettings,
+}
+
+pub use kwikpaste_ext_protocol::ScreenshotToolbarLayout;
+
+/// 截图扩展的设置。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScreenshotSettings {
+    /// 每次截图都存成一条图片记录（带识别出的文字）。关闭时只有复制出去的内容进历史。
+    pub store_history: bool,
+    pub toolbar_layout: ScreenshotToolbarLayout,
 }
 
 /// 翻译扩展的设置。AI 接口的地址、Key、模型、提示词不在这里：`settings.json` 会进备份，

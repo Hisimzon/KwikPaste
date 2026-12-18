@@ -1,22 +1,21 @@
-// Packages an already built native exe with the pinned Tauri CLI (`tauri bundle`), the way 1.x was
-// packaged, so 2.x installs over 1.x with the same identity.
+// Packages an already built native exe, keeping the install identity of 1.x.
 //
-//   Windows  NSIS setup (+ .sig) and the portable zip (+ .sig).
-//   macOS    .app, .dmg and .app.tar.gz (+ .sig), renamed to the 1.x asset names.
+//   Windows  our own setup (crates/kwikpaste-setup: stub + xz payload, + .sig) and the portable zip
+//            (+ .sig), signed with the pinned Tauri CLI (`tauri signer sign`).
+//   macOS    .app, .dmg and .app.tar.gz (+ .sig) from `tauri bundle`, renamed to the 1.x asset names.
 //
 // The exe must already exist at target/<triple>/release/KwikPaste[.exe] (built with
-// `--features production-identity` for a release). Files land in --out with their asset names, plus the
-// rendered NSIS script under nsis/<arch>/ for scripts/ci/check-nsis-render.mjs.
+// `--features production-identity` for a release). Files land in --out with their asset names.
 //
 // --identity test  bundles under a throwaway identity (packaging/test-identity): another identifier,
 //                  product name, binary name, publisher and file extension. Use it for anything that is
 //                  installed on a developer machine: the real identity would replace the installed 1.x.
 // --os-gate-test   (test identity only) also builds a setup whose OS gate requires build 99999.
-// --pubkey <file>  the public key the CLI compares the signing key with, instead of
+// --pubkey <file>  (macOS) the public key the CLI compares the signing key with, instead of
 //                  crates/kwikpaste-updater/pubkey.txt (a throwaway key pair in dry runs).
-// --features <list> pass Cargo features through to `tauri bundle` (for example,
-//                    `e2e-overrides` in the local self-update driver).
+// --features <list> (macOS) pass Cargo features through to `tauri bundle`.
 // --no-sign        skips the updater signatures (no TAURI_SIGNING_PRIVATE_KEY).
+// --local-extensions <dir> includes locally built helpers in unsigned Windows packages only.
 //
 // Usage: node scripts/release/package-native.mjs --target <triple> --out <dir> [options]
 import { spawnSync } from "node:child_process";
@@ -136,6 +135,8 @@ const parseArgs = (argv) => {
       options.features = argv[++index];
     } else if (arg === "--no-sign") {
       options.sign = false;
+    } else if (arg === "--local-extensions") {
+      options.localExtensions = resolve(argv[++index]);
     } else {
       throw new Error(`unknown argument ${arg}`);
     }
@@ -150,6 +151,17 @@ const parseArgs = (argv) => {
   }
   if (options.osGateTest && options.identity !== "test") {
     throw new Error("--os-gate-test only goes with --identity test");
+  }
+  if (
+    options.localExtensions &&
+    (options.sign ||
+      options.identity !== "production" ||
+      targetInfo(options.target).os !== "windows" ||
+      process.env.KWIKPASTE_OFFICIAL_BUILD !== undefined)
+  ) {
+    throw new Error(
+      "--local-extensions requires a local Windows --no-sign build",
+    );
   }
 
   return options;
@@ -191,11 +203,48 @@ const bundle = (cli, options, bundles, extraConfigs) => {
   });
 };
 
-const copyWithSig = (from, to, sign) => {
-  copyFileSync(from, to);
-  if (sign) {
-    copyFileSync(`${from}.sig`, `${to}.sig`);
+/**
+ * The triple rustc builds for when no --target is given.
+ */
+const hostTriple = () => {
+  const result = spawnSync("rustc", ["-vV"], { encoding: "utf8" });
+  const match = result.stdout?.match(/^host: (\S+)$/m);
+  if (!match) {
+    throw new Error("rustc -vV did not report the host triple");
   }
+
+  return match[1];
+};
+
+/**
+ * Builds the setup stub for the target and `pack` for the build machine, both with the static CRT
+ * (crates/kwikpaste-setup/build.rs refuses release builds without it).
+ */
+const buildSetupTools = (target) => {
+  const host = hostTriple();
+  const env = { ...process.env };
+  for (const triple of new Set([target, host])) {
+    env[`CARGO_TARGET_${triple.toUpperCase().replaceAll("-", "_")}_RUSTFLAGS`] =
+      "-C target-feature=+crt-static";
+  }
+  const cargo = (args) => {
+    run(
+      "cargo",
+      ["build", "--locked", "--release", "-p", "kwikpaste-setup", ...args],
+      { env },
+    );
+  };
+  if (host === target) {
+    cargo(["--target", target]);
+  } else {
+    cargo(["--bin", "kwikpaste-setup", "--target", target]);
+    cargo(["--bin", "pack", "--target", host]);
+  }
+
+  return {
+    pack: join(ROOT, "target", host, "release", "pack.exe"),
+    stub: join(ROOT, "target", target, "release", "kwikpaste-setup.exe"),
+  };
 };
 
 const packageWindows = (cli, options, version, info, release) => {
@@ -205,38 +254,48 @@ const packageWindows = (cli, options, version, info, release) => {
   if (!existsSync(exe)) {
     throw new Error(`${exe} does not exist; build it first`);
   }
-  if (product !== "KwikPaste") {
-    copyFileSync(exe, join(release, `${product}.exe`));
-  }
+
+  const tools = buildSetupTools(options.target);
+  const pack = (out, extra) => {
+    run(tools.pack, [
+      "--stub",
+      tools.stub,
+      "--exe",
+      exe,
+      "--version",
+      version,
+      "--arch",
+      info.arch,
+      "--identity",
+      options.identity,
+      "--out",
+      out,
+      ...extra,
+    ]);
+  };
 
   const produced = [];
   const setupName = `${product}_${version}_${info.arch}-setup.exe`;
-  const builtSetup = join(release, "bundle", "nsis", setupName);
-  const renderDir = join(release, "nsis", info.arch);
-
-  bundle(cli, options, "nsis", []);
-  copyWithSig(builtSetup, join(options.out, setupName), options.sign);
-  produced.push(setupName);
-  const renderOut = join(options.out, "nsis", info.arch);
-  mkdirSync(renderOut, { recursive: true });
-  for (const file of ["installer.nsi", "utils.nsh"]) {
-    copyFileSync(join(renderDir, file), join(renderOut, file));
+  const setup = join(options.out, setupName);
+  pack(
+    setup,
+    options.localExtensions
+      ? ["--local-extensions", options.localExtensions]
+      : [],
+  );
+  if (options.sign) {
+    run(process.execPath, [cli, "signer", "sign", setup]);
   }
+  produced.push(setupName);
 
   if (options.osGateTest) {
-    const hooks = join(ROOT, "packaging", "test-identity", "os-gate-hooks.nsh");
-    bundle(cli, { ...options, sign: false }, "nsis", [
-      JSON.stringify({
-        bundle: { windows: { nsis: { installerHooks: hooks } } },
-      }),
-    ]);
     // Kept out of the asset directory: it is a test fixture, not a release asset.
     const gateName = join(
       "tests",
       `${product}_${version}_${info.arch}-os-gate-test-setup.exe`,
     );
     mkdirSync(join(options.out, "tests"), { recursive: true });
-    copyFileSync(builtSetup, join(options.out, gateName));
+    pack(join(options.out, gateName), ["--min-build", "99999"]);
     produced.push(gateName);
   }
 
@@ -256,6 +315,9 @@ const packageWindows = (cli, options, version, info, release) => {
     info.arch,
     "-OutDir",
     options.out,
+    ...(options.localExtensions
+      ? ["-LocalExtensions", options.localExtensions]
+      : []),
   ]);
   const zipName = `KwikPaste_${version}_${info.arch}_portable.zip`;
   if (options.sign) {

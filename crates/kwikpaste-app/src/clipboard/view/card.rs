@@ -18,7 +18,7 @@ use kwikpaste_ui::{
     Icon, IconName, KeyHint, KpStyled as _, TooltipExt as _,
     theme::{
         TextSize,
-        components::{KindTag, KindTagTokens, SnippetTokens},
+        components::{ComponentTokens, KindTag, SnippetTokens},
         css_color, radius,
         semantic::SemanticTokens,
         space,
@@ -44,10 +44,9 @@ const PULSE_PERIOD: Duration = Duration::from_secs(2);
 /// 渲染卡片需要的环境。
 pub struct CardEnv<'a> {
     pub tokens: &'static SemanticTokens,
-    pub kind_tags: KindTagTokens,
+    pub components: &'static ComponentTokens,
     /// 快捷信息按类型的颜色；关掉「快捷信息颜色」时为 `None`。
     pub snippet_colors: Option<SnippetTokens>,
-    pub reorder_source_opacity: f32,
     pub layout: &'a LayoutSpec,
     pub now: DateTime<Local>,
     pub reduce_motion: bool,
@@ -83,7 +82,7 @@ pub struct CardState {
     pub checked: bool,
     /// 收藏标记；在「收藏」范围里不显示（那里每一条都是收藏）。
     pub favorite: bool,
-    /// 悬停快捷动作（列表画好的按钮行）；有它时头部行不显示时间。
+    /// 悬停快捷动作（列表画好的按钮行）；有头部行时在右上角换掉标记和时间，没有时浮在它们上面。
     pub actions: Option<AnyElement>,
     /// 多选的复选框。
     pub checkbox: Option<AnyElement>,
@@ -157,12 +156,12 @@ pub fn card(
     let highlight = if lifted {
         Some(tokens.surface.overlay)
     } else if state.checked {
-        Some(tokens.accent.subtle)
+        Some(env.components.card_row.checked)
     } else if state.active {
-        Some(tokens.fill.default)
+        Some(env.components.card_row.active)
     } else if state.hovered {
         // 比当前项浅一档，指针扫过时不会和当前项混淆。
-        Some(tokens.fill.faint)
+        Some(env.components.card_row.hover)
     } else {
         None
     };
@@ -203,7 +202,7 @@ pub fn card(
                 state.app_icon.clone(),
                 actions,
                 checkbox,
-                status_marks(tokens, favorite, pinned, sensitive, true),
+                status_marks(tokens, favorite, pinned, sensitive),
             ))
             .child(body)
             .children(snippets(env, item, 0, links, on_snippet))
@@ -230,8 +229,18 @@ pub fn card(
                     .children(snippets(env, item, 0, links, on_snippet)),
             )
             .when(favorite || pinned || sensitive, |frame| {
-                frame.child(status_marks(tokens, favorite, pinned, sensitive, true))
+                frame.child(status_marks(tokens, favorite, pinned, sensitive))
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(space((20.) / 4.))
+                    .items_center()
+                    .kp_text(TextSize::Xs)
+                    .text_color(tokens.text.muted)
+                    .child(SharedString::from(time_label(item.created_at, &env.now))),
+            )
             .when_some(checkbox, |frame, checkbox| {
                 frame.child(
                     div()
@@ -260,20 +269,28 @@ pub fn card(
             })
     };
 
-    div()
-        // 按记录 id 而不是行号标识：刷新后新记录挪到光标下时，悬停、点击状态不会继承给它。
-        .id(ElementId::Name(SharedString::from(item.id.clone())))
-        .role(gpui::Role::ListBoxOption)
-        .aria_label(accessibility_name(item, &env.now))
-        .aria_selected(state.active)
-        .aria_position_in_set(state.position)
-        .aria_size_of_set(state.set_size)
-        .relative()
-        .when(state.dragged, |row| row.opacity(env.reorder_source_opacity))
+    // 排序时原行和跟随指针的副本同时绘制。副本要有独立的元素路径，读屏只读原行。
+    let id = ElementId::Name(SharedString::from(item.id.clone()));
+    let row = if lifted {
+        div().id((id, "reorder-ghost"))
+    } else {
+        div()
+            .id(id)
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(accessibility_name(item, &env.now))
+            .aria_selected(state.active)
+            .aria_position_in_set(state.position)
+            .aria_size_of_set(state.set_size)
+            .when(state.active, |row| row.aria_active_descendant())
+    };
+
+    row.relative()
+        .when(state.dragged, |row| {
+            row.opacity(env.components.reorder.source_opacity)
+        })
         .px(space((layout.item_padding_x) / 4.))
         .pt(space((layout.item_gap) / 4.))
         .child(frame)
-        .when(state.active, |row| row.aria_active_descendant())
 }
 
 /// 未加载行的骨架：照两行文本卡片画（1.x `renderPlaceholderItem`），标准档高 84 px。
@@ -403,6 +420,7 @@ fn meta(
     marks: Div,
 ) -> Div {
     let tokens = env.tokens;
+    let has_actions = actions.is_some();
     let key = if is_wetype_origin(item) {
         "clipboard:origin.fromWeType"
     } else {
@@ -432,22 +450,27 @@ fn meta(
                 .child(type_tag(env, item.type_key()))
                 .children(origin.map(|origin| {
                     div()
+                        .min_w_0()
                         .truncate()
                         .child(SharedString::from(format!("· {origin}")))
-                }))
-                .child(div().flex_none().child(SharedString::from(format!(
-                    "· {}",
-                    time_label(item.created_at, &env.now)
-                )))),
+                })),
         )
-        // 右侧：置顶、敏感标记；悬停时换成快捷动作（置顶动作本身带状态，标记不再重复），多选时跟复选框。
+        // 右上角：平时是置顶、敏感标记和时间；悬停时换成快捷动作（置顶动作本身带状态，标记不再重复），
+        // 多选时跟复选框。
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(space((6.) / 4.))
-                .when(actions.is_none(), |side| side.child(marks))
+                .when(!has_actions, |side| side.child(marks))
+                .when(!has_actions, |side| {
+                    side.child(
+                        div()
+                            .flex_none()
+                            .child(SharedString::from(time_label(item.created_at, &env.now))),
+                    )
+                })
                 .children(actions)
                 .children(checkbox),
         )
@@ -487,10 +510,10 @@ fn hinted_icon(
 /// 类型标签：识别出的子类型（链接、邮箱、颜色、路径）画成淡色底的彩色小胶囊，其余是次级文字。
 fn type_tag(env: &CardEnv<'_>, key: TypeKey) -> Div {
     let tag = match key {
-        TypeKey::Url => env.kind_tags.link,
-        TypeKey::Email => env.kind_tags.email,
-        TypeKey::Color => env.kind_tags.color,
-        TypeKey::Path => env.kind_tags.path,
+        TypeKey::Url => env.components.kind_tag.link,
+        TypeKey::Email => env.components.kind_tag.email,
+        TypeKey::Color => env.components.kind_tag.color,
+        TypeKey::Path => env.components.kind_tag.path,
         _ => {
             return div()
                 .truncate()
@@ -555,6 +578,7 @@ fn app_icon(env: &CardEnv<'_>, item: &ListItem, state: Option<Visual>) -> AnyEle
         return match state {
             Some(Visual::Ready(image)) => img(ImageSource::Render(image))
                 .size(size)
+                .rounded(radius::XS)
                 .flex_none()
                 .into_any_element(),
             Some(Visual::Loading) => div().size(size).flex_none().into_any_element(),
@@ -703,7 +727,7 @@ fn text_body(env: &CardEnv<'_>, item: &ListItem, on_link: Option<LinkHandler>) -
         .kp_text(TextSize::Sm)
         .line_clamp(env.layout.text_max_lines)
         .text_ellipsis()
-        .text_color(tokens.accent.solid)
+        .text_color(tokens.accent.text)
         .underline()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1014,7 +1038,7 @@ fn snippets(
                                     ))
                                     .truncate()
                                     .when(open, |text| {
-                                        text.text_color(tokens.accent.solid).underline()
+                                        text.text_color(tokens.accent.text).underline()
                                     })
                                     .child(SharedString::from(snippet.text.clone()))
                                     .when(long && on_pick.is_some(), |text| {
@@ -1111,17 +1135,14 @@ pub fn snippet_dot(color: KindTag) -> Div {
         .bg(color.foreground)
 }
 
-/// 收藏、置顶、敏感标记：有头部行时是右下角 20 px 的水印，没有时是正文右侧 16 px 的小图标。
-fn status_marks(
-    tokens: &SemanticTokens,
-    favorite: bool,
-    pinned: bool,
-    sensitive: bool,
-    inline: bool,
-) -> Div {
-    let size = space((14.) / 4.);
-    let marks = div()
+/// 两种密度的状态图标保持相同尺寸和垂直对齐。
+fn status_marks(tokens: &SemanticTokens, favorite: bool, pinned: bool, sensitive: bool) -> Div {
+    let size = TextSize::Sm.font_size();
+    div()
         .flex()
+        .flex_none()
+        .h(space(5.))
+        .items_center()
         .gap(space(1.))
         .when(favorite, |marks| {
             marks.child(
@@ -1134,26 +1155,17 @@ fn status_marks(
             marks.child(
                 Icon::new(IconName::PushPin)
                     .size(size)
-                    .color(tokens.status.warning.solid),
+                    .rotate(gpui::radians(-std::f32::consts::FRAC_PI_4))
+                    .color(tokens.text.secondary),
             )
         })
         .when(sensitive, |marks| {
             marks.child(
                 Icon::new(IconName::KeyRound)
                     .size(size)
-                    .color(tokens.text.faint),
+                    .color(tokens.text.muted),
             )
-        });
-
-    if inline {
-        marks.flex_none().h(space((20.) / 4.)).items_center()
-    } else {
-        marks
-            .absolute()
-            .right(space((8.) / 4.))
-            .bottom(space((8.) / 4.))
-            .items_end()
-    }
+        })
 }
 
 #[cfg(test)]

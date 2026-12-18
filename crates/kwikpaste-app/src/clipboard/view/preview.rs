@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase,
     Div, ElementId, Entity, EventEmitter, FontStyle, FontWeight, HighlightStyle, ImageSource,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, ParentElement as _, Render, RenderImage, Role, ScrollDelta, ScrollHandle,
+    MouseMoveEvent, ParentElement as _, Render, RenderImage, ScrollDelta, ScrollHandle,
     ScrollWheelEvent, SharedString, Stateful, StatefulInteractiveElement as _, StrikethroughStyle,
     Styled as _, StyledText, UnderlineStyle, UniformListScrollHandle, WeakEntity, Window,
     WindowBounds, WindowKind, WindowOptions, canvas, div, img, point, prelude::FluentBuilder as _,
@@ -21,11 +21,12 @@ use gpui::{
 use kwikpaste_core::{
     clipboard::{SnippetKind, WordSpan},
     db::models::{ClipboardKind, ClipboardSubKind},
-    presenter::{PreviewBlock, PreviewDocument, PreviewInline},
+    presenter::{PreviewBlock, PreviewDocument, PreviewInline, is_armored_block},
     translate::{TranslateFailure, TranslationState, TranslationView},
 };
 use kwikpaste_ui::{
-    Button, Icon, IconName, KpStyled as _, MenuEntry, MenuItem, MenuTrigger, dismiss_menu,
+    Button, Glyph, Icon, IconButtonLook, IconName, KpStyled as _, MenuEntry, MenuItem, MenuTrigger,
+    dismiss_menu, icon_button,
     theme::{self, TextSize, px_rems, radius, space},
 };
 
@@ -38,11 +39,11 @@ use crate::{
         model::{
             actions::OpenTarget,
             preview::{
-                FILE_ROW_HEIGHT, HEADER_HEIGHT, RectF, SNIPPET_CHIP_HEIGHT, SNIPPET_CHIP_PADDING_X,
-                SNIPPET_PART_GAP, SNIPPETS_MAX_HEIGHT, SNIPPETS_PADDING_Y, TEXT_PADDING_X,
-                TEXT_ROW_HEIGHT, TRANSLATION_BAR_HEIGHT, TRANSLATION_BODY_MAX_HEIGHT,
-                TRANSLATION_PADDING_BOTTOM, WORDS_BAR_HEIGHT, WordSelection, format_bytes,
-                utf16_range, wheel_zoom,
+                ARMORED_PADDING_X, FILE_ROW_HEIGHT, HEADER_HEIGHT, RectF, SNIPPET_CHIP_HEIGHT,
+                SNIPPET_CHIP_PADDING_X, SNIPPET_PART_GAP, SNIPPETS_MAX_HEIGHT, SNIPPETS_PADDING_Y,
+                TEXT_PADDING_X, TEXT_ROW_HEIGHT, TRANSLATION_BAR_HEIGHT,
+                TRANSLATION_BODY_MAX_HEIGHT, TRANSLATION_PADDING_BOTTOM, WORDS_BAR_HEIGHT,
+                WordSelection, format_bytes, utf16_range, wheel_zoom,
             },
             translation::{language_name, provider_name},
         },
@@ -554,13 +555,15 @@ impl PreviewPanel {
                             .window_drag_area()
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .kp_text(TextSize::Xs)
-                            .text_color(tokens.text.secondary)
-                            .child(meta),
-                    ),
+                    .when(!meta.is_empty(), |title| {
+                        title.child(
+                            div()
+                                .truncate()
+                                .kp_text(TextSize::Xs)
+                                .text_color(tokens.text.secondary)
+                                .child(meta),
+                        )
+                    }),
             )
             .when_some(payload, |header, payload| {
                 header.child(
@@ -571,25 +574,19 @@ impl PreviewPanel {
                         .gap(space((8.) / 4.))
                         .when(self.can_translate(), |row| {
                             row.child(
-                                div()
-                                    .id("preview-translate")
-                                    .role(Role::Button)
-                                    .aria_label(t("preview:translation.translate"))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(space((24.) / 4.))
-                                    .rounded(radius::SM)
-                                    .cursor_pointer()
-                                    .text_color(tokens.text.secondary)
-                                    .hover(|style| {
-                                        style.bg(tokens.fill.subtle).text_color(tokens.text.primary)
-                                    })
-                                    .on_click(cx.listener(|_, _, _, cx| {
+                                icon_button(
+                                    cx,
+                                    "preview-translate",
+                                    Glyph::Icon(IconName::Languages),
+                                    t("preview:translation.translate"),
+                                    None,
+                                    IconButtonLook::Text,
+                                )
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
                                         cx.emit(PreviewEvent::Translate);
-                                    }))
-                                    .child(Icon::new(IconName::Languages).size(space(4.))),
+                                    },
+                                )),
                             )
                         })
                         .when_some(self.image_text, |row, current| {
@@ -811,6 +808,12 @@ impl PreviewPanel {
     fn plain_text(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
         let text: Arc<str> = Arc::from(preview.payload.text.as_deref().unwrap_or_default());
         let rows = self.rows.clone();
+        let armored = is_armored_block(text.as_ref());
+        let padding_x = if armored {
+            ARMORED_PADDING_X
+        } else {
+            TEXT_PADDING_X
+        };
         let colors = theme::components(cx).snippet;
         let marks: Rc<Vec<(Range<usize>, HighlightStyle)>> = Rc::new(if self.snippet_colors {
             preview
@@ -856,10 +859,12 @@ impl PreviewPanel {
                                     .then(|| (start - row.start..end - row.start, *style))
                             })
                             .collect();
+                        // armored 块用等宽小字、窄内边距，让定长 base64 行整行放得下。
                         div()
                             .h(space((TEXT_ROW_HEIGHT as f32) / 4.))
-                            .px(space((TEXT_PADDING_X as f32) / 4.))
+                            .px(space((padding_x as f32) / 4.))
                             .kp_text(TextSize::Sm)
+                            .when(armored, |row| row.kp_mono().kp_text(TextSize::Xs))
                             .line_height(space((TEXT_ROW_HEIGHT as f32) / 4.))
                             .whitespace_nowrap()
                             .child(
@@ -1278,7 +1283,7 @@ impl PreviewPanel {
                         .gap(space((8.) / 4.))
                         .rounded(radius::MD)
                         .px(space((8.) / 4.))
-                        .py(space((6.) / 4.))
+                        .py(space(1.))
                         .when(!file.exists, |row| {
                             row.opacity(theme::components(cx).preview_file.missing_opacity)
                         })
@@ -1380,8 +1385,12 @@ fn segment(key: &str, selected: bool, cx: &App) -> Stateful<Div> {
         theme::Appearance::Dark => tokens.fill.default,
     };
 
+    let label = t(key);
     div()
         .id(SharedString::from(format!("preview-view-{key}")))
+        .role(gpui::Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .h(space((20.) / 4.))
@@ -1401,7 +1410,7 @@ fn segment(key: &str, selected: bool, cx: &App) -> Stateful<Div> {
                     .hover(|style| style.text_color(tokens.text.primary))
             }
         })
-        .child(t(key))
+        .child(label)
 }
 
 /// 分段切换的底框（1.x antd `Segmented size="small"`）。
