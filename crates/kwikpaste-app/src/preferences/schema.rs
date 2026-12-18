@@ -1,4 +1,4 @@
-//! 偏好窗的结构：分类（侧栏）→ 分组 → 设置项，照 1.x `src/pages/Preference/config/preferenceSchema.ts`。
+//! 偏好窗的结构：分类（侧栏）→ 分组 → 设置项。
 //!
 //! 设置项 id 是 i18n key（`preferences:schema.settings.<id>.*`）与搜索跳转的目标，挪动分类时保持不变；
 //! `path` 是 `settings.json` 的点分 camelCase 路径，读值和写补丁都按它走。
@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use super::icons::PrefIcon;
+use kwikpaste_core::settings::paths::OFFLINE_MODE;
 use kwikpaste_core::settings::{ListDensity, ListStyle, Settings};
 
 /// 侧栏分类。
@@ -17,9 +18,10 @@ pub enum TabId {
     Window,
     Paste,
     Capture,
+    Organize,
+    Data,
     Sync,
     Extensions,
-    Data,
     About,
 }
 
@@ -29,12 +31,13 @@ impl TabId {
             Self::General => "general",
             Self::Shortcuts => "shortcuts",
             Self::Appearance => "appearance",
-            Self::Capture => "capture",
             Self::Window => "window",
             Self::Paste => "paste",
+            Self::Capture => "capture",
+            Self::Organize => "organize",
+            Self::Data => "data",
             Self::Sync => "sync",
             Self::Extensions => "extensions",
-            Self::Data => "data",
             Self::About => "about",
         }
     }
@@ -68,6 +71,7 @@ pub enum TilesKind {
     ListStyle,
     PanelLayout,
     WindowPosition,
+    ScreenshotToolbar,
 }
 
 impl TilesKind {
@@ -78,6 +82,7 @@ impl TilesKind {
             Self::ListStyle => LIST_STYLES,
             Self::PanelLayout => PANEL_LAYOUTS,
             Self::WindowPosition => WINDOW_POSITIONS,
+            Self::ScreenshotToolbar => &["capsule", "grouped", "stacked"],
         }
     }
 }
@@ -183,7 +188,7 @@ impl Control {
 
 pub struct Setting {
     pub id: &'static str,
-    /// 仅在偏好页的更多选项中显示；首次引导忽略此标记。
+    /// 放在所属分组的更多选项里；首次引导忽略此标记。
     pub advanced: bool,
     pub keywords: &'static [&'static str],
     pub control: Control,
@@ -210,11 +215,6 @@ impl Setting {
     const fn advanced(mut self) -> Self {
         self.advanced = true;
         self
-    }
-
-    /// 已有自定义清理规则始终显示，避免隐藏正在生效的规则。
-    pub fn is_advanced(&self, settings: &Settings) -> bool {
-        self.advanced && (self.id != "history.rules" || settings.clipboard.history.rules.is_empty())
     }
 
     const fn path(mut self, path: &'static str) -> Self {
@@ -248,7 +248,7 @@ impl Setting {
             .is_some_and(|disabled| disabled(settings))
     }
 
-    /// 父开关关闭时子项整行收起，不显示也不参与搜索高亮。
+    /// 父开关关闭时子项整行收起，搜索可引导用户前往父项。
     pub fn is_collapsed(&self, settings: &Settings) -> bool {
         self.parent.is_some() && self.is_disabled(settings)
     }
@@ -372,6 +372,18 @@ fn build_tabs(portable: bool) -> Vec<Tab> {
             sections: capture_sections(),
         },
         Tab {
+            id: TabId::Organize,
+            group: Group::Clipboard,
+            icon: PrefIcon::FolderTree,
+            sections: organize_sections(),
+        },
+        Tab {
+            id: TabId::Data,
+            group: Group::Data,
+            icon: PrefIcon::Database,
+            sections: data_sections(),
+        },
+        Tab {
             id: TabId::Sync,
             group: Group::Data,
             icon: PrefIcon::FolderSync,
@@ -390,12 +402,6 @@ fn build_tabs(portable: bool) -> Vec<Tab> {
             group: Group::Data,
             icon: PrefIcon::Puzzle,
             sections: extensions_sections(),
-        },
-        Tab {
-            id: TabId::Data,
-            group: Group::Data,
-            icon: PrefIcon::Database,
-            sections: data_sections(),
         },
         Tab {
             id: TabId::About,
@@ -469,6 +475,17 @@ fn general_sections(portable: bool) -> Vec<Section> {
             .keywords(&["language", "locale", "english"]),
         ],
     }];
+    sections.push(Section {
+        id: "network",
+        settings: vec![
+            Setting::new("control.offlineMode", Control::Switch)
+                .path(OFFLINE_MODE)
+                .keywords(&[
+                    "offline", "network", "internet", "privacy", "update", "离线", "断网", "联网",
+                    "外网", "隐私",
+                ]),
+        ],
+    });
     let mut permissions = vec![
         #[cfg(target_os = "macos")]
         Setting::new(
@@ -489,8 +506,7 @@ fn general_sections(portable: bool) -> Vec<Section> {
                 "permissions.runAsAdministrator",
                 Control::Permission(PermissionKind::RunAsAdministrator),
             )
-            .keywords(&["administrator", "admin", "permission", "windows", "uac"])
-            .advanced(),
+            .keywords(&["administrator", "admin", "permission", "windows", "uac"]),
         );
     }
     if !permissions.is_empty() {
@@ -510,6 +526,17 @@ const PAUSE_KEYWORDS: &[&str] = &[
     "full screen",
     "exclude",
     "pause",
+];
+
+const SCREENSHOT_KEYWORDS: &[&str] = &[
+    "shortcut",
+    "hotkey",
+    "快捷键",
+    "screenshot",
+    "截图",
+    "ocr",
+    "translate",
+    "翻译",
 ];
 
 /// 快捷键页：每个全局功能一行（点进去管理触发方式）、停用规则、剪贴板窗口内的按键。
@@ -560,6 +587,24 @@ fn shortcut_sections() -> Vec<Section> {
                 Setting::new("shortcuts.openPreference", Control::ShortcutEntry)
                     .path("shortcuts.openPreference")
                     .keywords(&["shortcut", "hotkey", "快捷键", "preference"]),
+                Setting::new("shortcuts.screenshot", Control::ShortcutEntry)
+                    .path("shortcuts.screenshot")
+                    .keywords(SCREENSHOT_KEYWORDS),
+                Setting::new("shortcuts.screenshotOcr", Control::ShortcutEntry)
+                    .path("shortcuts.screenshotOcr")
+                    .keywords(SCREENSHOT_KEYWORDS),
+                Setting::new("shortcuts.screenshotTranslate", Control::ShortcutEntry)
+                    .path("shortcuts.screenshotTranslate")
+                    .keywords(SCREENSHOT_KEYWORDS),
+            ],
+        },
+        Section {
+            id: "panelShortcuts",
+            settings: vec![
+                Setting::new("shortcuts.panel", Control::PanelShortcuts).keywords(&[
+                    "shortcut", "hotkey", "key", "window", "favorite", "pin", "copy", "delete",
+                    "收藏", "置顶", "复制", "删除", "按键",
+                ]),
             ],
         },
         Section {
@@ -573,15 +618,6 @@ fn shortcut_sections() -> Vec<Section> {
                 Setting::new("shortcuts.pauseApps", Control::AppExclusion)
                     .path("shortcuts.pauseAppIds")
                     .keywords(PAUSE_KEYWORDS),
-            ],
-        },
-        Section {
-            id: "panelShortcuts",
-            settings: vec![
-                Setting::new("shortcuts.panel", Control::PanelShortcuts).keywords(&[
-                    "shortcut", "hotkey", "key", "window", "favorite", "pin", "copy", "delete",
-                    "收藏", "置顶", "复制", "删除", "按键",
-                ]),
             ],
         },
     ]
@@ -676,13 +712,18 @@ fn appearance_sections() -> Vec<Section> {
             settings: vec![
                 Setting::new("appearance.theme", Control::Tiles(TilesKind::Theme))
                     .path("appearance.theme")
-                    .keywords(&["theme", "dark", "light"]),
+                    .keywords(&["theme", "dark", "light", "夜间", "暗色", "亮色"]),
                 Setting::new("appearance.material", Control::Tiles(TilesKind::Material))
                     .path("appearance.material")
-                    .keywords(&["material", "mica", "frosted", "blur", "transparency"]),
-                Setting::new("appearance.listStyle", Control::Tiles(TilesKind::ListStyle))
-                    .path("clipboard.display.listStyle")
-                    .keywords(&["list", "card", "seamless", "divider", "style"]),
+                    .keywords(&[
+                        "material",
+                        "mica",
+                        "frosted",
+                        "blur",
+                        "transparency",
+                        "透明",
+                        "模糊",
+                    ]),
                 Setting::new(
                     "appearance.textSize",
                     Control::Segmented(Options::Values(TEXT_SIZES)),
@@ -698,16 +739,28 @@ fn appearance_sections() -> Vec<Section> {
                     "字体",
                     "文字大小",
                 ]),
+            ],
+        },
+        Section {
+            id: "layout",
+            settings: vec![
+                Setting::new(
+                    "appearance.panelLayout",
+                    Control::Tiles(TilesKind::PanelLayout),
+                )
+                .path("clipboard.display.layout")
+                .keywords(&[
+                    "layout", "split", "column", "favorite", "group", "sidebar", "两栏", "分栏",
+                ]),
+                Setting::new("appearance.listStyle", Control::Tiles(TilesKind::ListStyle))
+                    .path("clipboard.display.listStyle")
+                    .keywords(&["list", "card", "seamless", "divider", "style"]),
                 Setting::new(
                     "appearance.listDensity",
                     Control::Segmented(Options::Values(LIST_DENSITIES)),
                 )
                 .path("clipboard.display.density")
                 .keywords(&["density", "compact", "spacing", "height", "custom"]),
-                Setting::new("appearance.headerRow", Control::Switch)
-                    .path("clipboard.display.customLayout.headerRow")
-                    .keywords(&["density", "header", "time", "type", "icon"])
-                    .child_of("appearance.listDensity", not_custom_density),
                 // 无间风格条目贴边排列，间距不生效，一并收起。
                 Setting::new(
                     "appearance.itemGap",
@@ -745,18 +798,27 @@ fn appearance_sections() -> Vec<Section> {
         Section {
             id: "cards",
             settings: vec![
+                Setting::new("appearance.headerRow", Control::Switch)
+                    .path("clipboard.display.customLayout.headerRow")
+                    .keywords(&[
+                        "density",
+                        "header",
+                        "time",
+                        "type",
+                        "icon",
+                        "记录信息",
+                        "头部行",
+                    ])
+                    .child_of("appearance.listDensity", not_custom_density),
                 Setting::new("actions.visible", Control::ActionVisibility)
                     .path("clipboard.content.itemActions")
-                    .keywords(&["action", "hover", "buttons"])
-                    .advanced(),
+                    .keywords(&["action", "hover", "buttons", "快捷动作", "悬停按钮"]),
                 Setting::new("paste.quickSnippets", Control::Switch)
                     .path("clipboard.display.quickSnippets")
-                    .keywords(&["quick", "snippet", "extract", "number", "code"])
-                    .advanced(),
+                    .keywords(&["quick", "snippet", "extract", "number", "code"]),
                 Setting::new("paste.quickSnippetColors", Control::Switch)
                     .path("clipboard.display.quickSnippetColors")
                     .keywords(&["quick", "snippet", "color", "highlight"])
-                    .advanced()
                     .child_of("paste.quickSnippets", |settings| {
                         !settings.clipboard.display.quick_snippets
                     }),
@@ -765,8 +827,7 @@ fn appearance_sections() -> Vec<Section> {
                     Control::Segmented(Options::Numbers(DISPLAY_COUNTS)),
                 )
                 .path("clipboard.display.textMaxLines")
-                .keywords(&["density", "text", "line", "compact"])
-                .advanced(),
+                .keywords(&["density", "text", "line", "compact"]),
                 Setting::new(
                     "appearance.imageMaxHeight",
                     Control::Number {
@@ -776,15 +837,13 @@ fn appearance_sections() -> Vec<Section> {
                     },
                 )
                 .path("clipboard.display.imageMaxHeight")
-                .keywords(&["density", "image", "height", "thumbnail"])
-                .advanced(),
+                .keywords(&["density", "image", "height", "thumbnail"]),
                 Setting::new(
                     "appearance.fileMaxCount",
                     Control::Segmented(Options::Numbers(DISPLAY_COUNTS)),
                 )
                 .path("clipboard.display.fileMaxCount")
-                .keywords(&["density", "file", "count", "array"])
-                .advanced(),
+                .keywords(&["density", "file", "count", "array"]),
             ],
         },
     ]
@@ -795,18 +854,9 @@ fn window_sections() -> Vec<Section> {
         Section {
             id: "window",
             settings: vec![
-                Setting::new(
-                    "appearance.panelLayout",
-                    Control::Tiles(TilesKind::PanelLayout),
-                )
-                .path("clipboard.display.layout")
-                .keywords(&["layout", "split", "column", "favorite", "group", "sidebar"]),
                 Setting::new("window.position", Control::Tiles(TilesKind::WindowPosition))
                     .path("clipboard.window.position")
                     .keywords(&["window", "position", "cursor"]),
-                Setting::new("search.defaultFocus", Control::Switch)
-                    .path("clipboard.search.defaultFocus")
-                    .keywords(&["search", "focus", "open"]),
                 Setting::new(
                     "window.smoothScroll",
                     Control::Segmented(Options::Values(SMOOTH_SCROLLS)),
@@ -817,8 +867,7 @@ fn window_sections() -> Vec<Section> {
                 ]),
                 Setting::new("window.scrollToTopOnOpen", Control::Switch)
                     .path("clipboard.window.scrollToTopOnOpen")
-                    .keywords(&["window", "scroll", "top", "open"])
-                    .advanced(),
+                    .keywords(&["window", "scroll", "top", "open"]),
                 Setting::new(
                     "window.selectRangeOnOpen",
                     Control::Segmented(Options::Values(OPEN_RANGES)),
@@ -837,22 +886,17 @@ fn window_sections() -> Vec<Section> {
                     .path("clipboard.window.selectGroupOnOpen")
                     .keywords(&["window", "group", "folder", "all", "open"])
                     .advanced(),
-                Setting::new("search.clearOnHide", Control::Switch)
-                    .path("clipboard.search.clearOnHide")
-                    .keywords(&["search", "clear", "hide"])
-                    .advanced(),
             ],
         },
         Section {
-            id: "sort",
+            id: "search",
             settings: vec![
-                Setting::new("search.sort", Control::Segmented(Options::Values(SORTS)))
-                    .path("clipboard.content.sort")
-                    .keywords(&["sort", "frequency", "usage", "created", "updated"]),
-                Setting::new("copy.updateOnReuse", Control::Switch)
-                    .path("clipboard.content.updateOnReuse")
-                    .keywords(&["copy", "paste", "reuse", "sort", "frequency"])
-                    .advanced(),
+                Setting::new("search.defaultFocus", Control::Switch)
+                    .path("clipboard.search.defaultFocus")
+                    .keywords(&["search", "focus", "open"]),
+                Setting::new("search.clearOnHide", Control::Switch)
+                    .path("clipboard.search.clearOnHide")
+                    .keywords(&["search", "clear", "hide"]),
             ],
         },
         Section {
@@ -878,21 +922,159 @@ fn window_sections() -> Vec<Section> {
                     Control::Segmented(Options::Values(TEXT_VIEWS)),
                 )
                 .path("clipboard.preview.textView")
-                .keywords(&["preview", "text", "words", "split"])
-                .advanced(),
+                .keywords(&["preview", "text", "words", "split"]),
+                Setting::new("appearance.showOriginalPreview", Control::Switch)
+                    .path("clipboard.content.showOriginalPreview")
+                    .keywords(&["note", "hover", "original", "preview"]),
                 Setting::new(
                     "preview.gap",
                     Control::Segmented(Options::Numbers(PREVIEW_GAPS)),
                 )
                 .path("clipboard.preview.gap")
-                .keywords(&["preview", "gap", "spacing", "distance", "margin"])
+                .keywords(&["preview", "gap", "spacing", "distance", "margin"]),
+            ],
+        },
+    ]
+}
+
+fn paste_sections() -> Vec<Section> {
+    vec![
+        Section {
+            id: "click",
+            settings: vec![
+                Setting::new(
+                    "paste.autoPaste",
+                    Control::Select(Options::Values(CLICK_ACTIONS)),
+                )
+                .path("clipboard.content.autoPaste")
+                .keywords(&["paste", "click", "auto"]),
+                Setting::new(
+                    "paste.middleClick",
+                    Control::Select(Options::Values(MIDDLE_CLICK_ACTIONS)),
+                )
+                .path("clipboard.content.middleClick")
+                .keywords(&["paste", "middle click", "mouse"]),
+                Setting::new("copy.hideWindow", Control::Switch)
+                    .path("clipboard.content.copyThenHideWindow")
+                    .keywords(&["copy", "hide", "window"]),
+            ],
+        },
+        Section {
+            id: "format",
+            settings: vec![
+                Setting::new("paste.plainDefault", Control::Switch)
+                    .path("clipboard.content.pastePlain")
+                    .keywords(&["plain", "paste", "format"]),
+                Setting::new("paste.fileMode", Control::Switch)
+                    .path("clipboard.content.pasteFilesAsPath")
+                    .keywords(&["file", "path", "paste"]),
+                Setting::new("copy.plainDefault", Control::Switch)
+                    .path("clipboard.content.copyPlain")
+                    .keywords(&["copy", "plain", "format"]),
+            ],
+        },
+        Section {
+            id: "sound",
+            settings: vec![
+                Setting::new("copy.sound", Control::Switch)
+                    .path("clipboard.feedback.copySound")
+                    .keywords(&["sound", "feedback", "copy", "音效", "提示音", "声音"]),
+                Setting::new(
+                    "copy.sound.tone",
+                    Control::Segmented(Options::Values(COPY_SOUND_TONES)),
+                )
+                .path("clipboard.feedback.copySoundTone")
+                .keywords(&["音色", "音效", "提示音", "试听", "tone", "sound", "preview"])
+                .child_of("copy.sound", |settings| {
+                    !settings.clipboard.feedback.copy_sound
+                }),
+                Setting::new("copy.sound.volume", Control::Slider { min: 0, max: 100 })
+                    .path("clipboard.feedback.copySoundVolume")
+                    .keywords(&["音量", "音效", "试听", "volume", "sound", "preview"])
+                    .child_of("copy.sound", |settings| {
+                        !settings.clipboard.feedback.copy_sound
+                    }),
+            ],
+        },
+    ]
+}
+
+fn capture_sections() -> Vec<Section> {
+    vec![
+        Section {
+            id: "capture",
+            settings: vec![
+                Setting::new("capture.kinds", Control::CaptureKinds)
+                    .path("clipboard.capture")
+                    .keywords(&[
+                        "text",
+                        "plain",
+                        "html",
+                        "rtf",
+                        "rich text",
+                        "image",
+                        "picture",
+                        "file",
+                        "folder",
+                        "record",
+                    ]),
+                Setting::new("capture.order", Control::CaptureOrder)
+                    .path("clipboard.capture.order")
+                    .keywords(&[
+                        "priority",
+                        "order",
+                        "format",
+                        "rich text",
+                        "格式优先级",
+                        "采集顺序",
+                    ]),
+                Setting::new(
+                    "capture.maxTextMb",
+                    Control::Number {
+                        min: 0,
+                        max: u64::from(u32::MAX),
+                        suffix: Some("mb"),
+                    },
+                )
+                .path("clipboard.capture.maxTextMb")
+                .keywords(&["text", "size", "limit", "mb"])
                 .advanced(),
-                Setting::new("appearance.showOriginalPreview", Control::Switch)
-                    .path("clipboard.content.showOriginalPreview")
-                    .keywords(&["note", "hover", "original", "preview"])
+                Setting::new(
+                    "capture.maxImageMb",
+                    Control::Number {
+                        min: 0,
+                        max: u64::from(u32::MAX),
+                        suffix: Some("mb"),
+                    },
+                )
+                .path("clipboard.capture.maxImageMb")
+                .keywords(&["image", "picture", "size", "limit", "mb"])
+                .advanced(),
+                Setting::new("capture.mergeLinesApps", Control::AppExclusion)
+                    .path("clipboard.capture.mergeLinesAppIds")
+                    .keywords(&["pdf", "line break", "newline", "换行", "回车", "app"])
                     .advanced(),
             ],
         },
+        Section {
+            id: "sensitive",
+            settings: vec![
+                Setting::new("sensitive.collectSecrets", Control::Switch)
+                    .path("clipboard.sensitive.collectSecrets")
+                    .keywords(&["token", "key", "secret", "code"]),
+                Setting::new("sensitive.redactSecrets", Control::Switch)
+                    .path("clipboard.sensitive.redactSecrets")
+                    .keywords(&["token", "key", "secret", "redact", "mask"]),
+                Setting::new("source.excludedApps", Control::AppExclusion)
+                    .path("clipboard.filters.excludedAppIds")
+                    .keywords(&["exclude", "ignore", "app", "source", "黑名单", "排除应用"]),
+            ],
+        },
+    ]
+}
+
+fn organize_sections() -> Vec<Section> {
+    vec![
         Section {
             id: "organizing",
             settings: vec![
@@ -903,8 +1085,114 @@ fn window_sections() -> Vec<Section> {
                     .keywords(&["favorite", "hide", "all", "收藏", "隐藏"]),
                 Setting::new("organizing.autoFavorite", Control::Switch)
                     .path("clipboard.content.autoFavorite")
-                    .keywords(&["note", "favorite", "auto"])
-                    .advanced(),
+                    .keywords(&["note", "favorite", "auto"]),
+            ],
+        },
+        Section {
+            id: "organizeRules",
+            settings: vec![
+                Setting::new("autoGroupRules", Control::AutoGroupRules)
+                    .path("clipboard.autoGroupRules")
+                    .keywords(&["group", "app", "source", "code", "editor", "snippet"]),
+                Setting::new("customRules", Control::CustomRules)
+                    .path(kwikpaste_core::settings::paths::CUSTOM_RULES)
+                    .keywords(&["regex", "pattern", "snippet", "sensitive", "ignore"]),
+            ],
+        },
+        Section {
+            id: "sort",
+            settings: vec![
+                Setting::new("search.sort", Control::Segmented(Options::Values(SORTS)))
+                    .path("clipboard.content.sort")
+                    .keywords(&["sort", "frequency", "usage", "created", "updated"]),
+                Setting::new("copy.updateOnReuse", Control::Switch)
+                    .path("clipboard.content.updateOnReuse")
+                    .keywords(&[
+                        "copy",
+                        "paste",
+                        "reuse",
+                        "sort",
+                        "frequency",
+                        "复用",
+                        "重新使用",
+                    ]),
+            ],
+        },
+    ]
+}
+
+fn data_sections() -> Vec<Section> {
+    vec![
+        Section {
+            id: "overview",
+            settings: vec![
+                Setting::new("overview.dashboard", Control::StorageOverview).keywords(&[
+                    "overview",
+                    "statistics",
+                    "storage",
+                    "usage",
+                    "count",
+                    "category",
+                    "trend",
+                    "source",
+                ]),
+            ],
+        },
+        Section {
+            id: "retention",
+            settings: vec![
+                Setting::new("history.retention", Control::Retention)
+                    .path("clipboard.history.retention")
+                    .keywords(&["retention", "cleanup", "history", "expire"]),
+                Setting::new(
+                    "history.maxCount",
+                    Control::Number {
+                        min: 0,
+                        max: u64::from(u32::MAX),
+                        suffix: Some("items"),
+                    },
+                )
+                .path("clipboard.history.maxCount")
+                .keywords(&["max", "count", "limit"]),
+                Setting::new("history.rules", Control::RetentionRules)
+                    .path("clipboard.history.rules")
+                    .keywords(&[
+                        "retention",
+                        "rules",
+                        "cleanup",
+                        "expire",
+                        "image",
+                        "text",
+                        "size",
+                        "sensitive",
+                    ]),
+            ],
+        },
+        Section {
+            id: "cleanup",
+            settings: vec![
+                Setting::new(
+                    "localData.storageLimit",
+                    Control::Number {
+                        min: STORAGE_LIMIT_MIN_MB,
+                        max: STORAGE_LIMIT_MAX_MB,
+                        suffix: Some("mb"),
+                    },
+                )
+                .path("clipboard.history.storageLimitMb")
+                .keywords(&["storage", "limit", "size", "quota", "disk"]),
+                Setting::new(
+                    "localData.storageLimitAction",
+                    Control::Segmented(Options::Values(STORAGE_LIMIT_ACTIONS)),
+                )
+                .path("clipboard.history.storageLimitAction")
+                .keywords(&["storage", "limit", "cleanup", "remind"]),
+                Setting::new("history.cleanupStatus", Control::CleanupStatus).keywords(&[
+                    "cleanup",
+                    "status",
+                    "protected",
+                    "now",
+                ]),
             ],
         },
         Section {
@@ -947,231 +1235,15 @@ fn window_sections() -> Vec<Section> {
                     .advanced(),
             ],
         },
-    ]
-}
-
-fn paste_sections() -> Vec<Section> {
-    vec![
         Section {
-            id: "click",
+            id: "localData",
             settings: vec![
-                Setting::new(
-                    "paste.autoPaste",
-                    Control::Select(Options::Values(CLICK_ACTIONS)),
-                )
-                .path("clipboard.content.autoPaste")
-                .keywords(&["paste", "click", "auto"]),
-                Setting::new(
-                    "paste.middleClick",
-                    Control::Select(Options::Values(MIDDLE_CLICK_ACTIONS)),
-                )
-                .path("clipboard.content.middleClick")
-                .keywords(&["paste", "middle click", "mouse"]),
-                Setting::new("copy.hideWindow", Control::Switch)
-                    .path("clipboard.content.copyThenHideWindow")
-                    .keywords(&["copy", "hide", "window"]),
-            ],
-        },
-        Section {
-            id: "format",
-            settings: vec![
-                Setting::new("paste.plainDefault", Control::Switch)
-                    .path("clipboard.content.pastePlain")
-                    .keywords(&["plain", "paste", "format"]),
-                Setting::new("paste.fileMode", Control::Switch)
-                    .path("clipboard.content.pasteFilesAsPath")
-                    .keywords(&["file", "path", "paste"])
-                    .advanced(),
-                Setting::new("copy.plainDefault", Control::Switch)
-                    .path("clipboard.content.copyPlain")
-                    .keywords(&["copy", "plain", "format"])
-                    .advanced(),
-            ],
-        },
-        Section {
-            id: "sound",
-            settings: vec![
-                Setting::new("copy.sound", Control::Switch)
-                    .path("clipboard.feedback.copySound")
-                    .keywords(&["sound", "feedback", "copy", "音效", "提示音", "声音"])
-                    .advanced(),
-                Setting::new(
-                    "copy.sound.tone",
-                    Control::Segmented(Options::Values(COPY_SOUND_TONES)),
-                )
-                .path("clipboard.feedback.copySoundTone")
-                .keywords(&["音色", "音效", "提示音", "试听", "tone", "sound", "preview"])
-                .child_of("copy.sound", |settings| {
-                    !settings.clipboard.feedback.copy_sound
-                })
-                .advanced(),
-                Setting::new("copy.sound.volume", Control::Slider { min: 0, max: 100 })
-                    .path("clipboard.feedback.copySoundVolume")
-                    .keywords(&["音量", "音效", "试听", "volume", "sound", "preview"])
-                    .child_of("copy.sound", |settings| {
-                        !settings.clipboard.feedback.copy_sound
-                    })
-                    .advanced(),
-            ],
-        },
-    ]
-}
-
-fn capture_sections() -> Vec<Section> {
-    vec![
-        Section {
-            id: "capture",
-            settings: vec![
-                Setting::new("capture.kinds", Control::CaptureKinds)
-                    .path("clipboard.capture")
-                    .keywords(&[
-                        "text",
-                        "plain",
-                        "html",
-                        "rtf",
-                        "rich text",
-                        "image",
-                        "picture",
-                        "file",
-                        "folder",
-                        "record",
-                    ]),
-                Setting::new("capture.order", Control::CaptureOrder)
-                    .path("clipboard.capture.order")
-                    .keywords(&["priority", "order", "format", "rich text"])
-                    .advanced(),
-                Setting::new(
-                    "capture.maxTextMb",
-                    Control::Number {
-                        min: 0,
-                        max: u64::from(u32::MAX),
-                        suffix: Some("mb"),
-                    },
-                )
-                .path("clipboard.capture.maxTextMb")
-                .keywords(&["text", "size", "limit", "mb"])
-                .advanced(),
-                Setting::new(
-                    "capture.maxImageMb",
-                    Control::Number {
-                        min: 0,
-                        max: u64::from(u32::MAX),
-                        suffix: Some("mb"),
-                    },
-                )
-                .path("clipboard.capture.maxImageMb")
-                .keywords(&["image", "picture", "size", "limit", "mb"])
-                .advanced(),
-                Setting::new("capture.mergeLinesApps", Control::AppExclusion)
-                    .path("clipboard.capture.mergeLinesAppIds")
-                    .keywords(&["pdf", "line break", "newline", "换行", "回车", "app"])
-                    .advanced(),
-            ],
-        },
-        Section {
-            id: "sensitive",
-            settings: vec![
-                Setting::new("sensitive.collectSecrets", Control::Switch)
-                    .path("clipboard.sensitive.collectSecrets")
-                    .keywords(&["token", "key", "secret", "code"]),
-                Setting::new("sensitive.redactSecrets", Control::Switch)
-                    .path("clipboard.sensitive.redactSecrets")
-                    .keywords(&["token", "key", "secret", "redact", "mask"]),
-                Setting::new("source.excludedApps", Control::AppExclusion)
-                    .path("clipboard.filters.excludedAppIds")
-                    .keywords(&["exclude", "ignore", "app", "source"]),
-            ],
-        },
-        Section {
-            id: "autoGroup",
-            settings: vec![
-                Setting::new("autoGroupRules", Control::AutoGroupRules)
-                    .path("clipboard.autoGroupRules")
-                    .keywords(&["group", "app", "source", "code", "editor", "snippet"]),
-            ],
-        },
-        Section {
-            id: "customRules",
-            settings: vec![
-                Setting::new("customRules", Control::CustomRules)
-                    .path(kwikpaste_core::settings::paths::CUSTOM_RULES)
-                    .keywords(&["regex", "pattern", "snippet", "sensitive", "ignore"]),
-            ],
-        },
-        Section {
-            id: "cleanup",
-            settings: vec![
-                Setting::new("history.retention", Control::Retention)
-                    .path("clipboard.history.retention")
-                    .keywords(&["retention", "cleanup", "history", "expire"]),
-                Setting::new("history.cleanupStatus", Control::CleanupStatus).keywords(&[
-                    "cleanup",
-                    "status",
-                    "protected",
-                    "now",
-                ]),
-                Setting::new("history.rules", Control::RetentionRules)
-                    .path("clipboard.history.rules")
-                    .keywords(&[
-                        "retention",
-                        "rules",
-                        "cleanup",
-                        "expire",
-                        "image",
-                        "text",
-                        "size",
-                        "sensitive",
-                    ])
-                    .advanced(),
-                Setting::new(
-                    "history.maxCount",
-                    Control::Number {
-                        min: 0,
-                        max: u64::from(u32::MAX),
-                        suffix: Some("items"),
-                    },
-                )
-                .path("clipboard.history.maxCount")
-                .keywords(&["max", "count", "limit"])
-                .advanced(),
-                Setting::new(
-                    "localData.storageLimit",
-                    Control::Number {
-                        min: STORAGE_LIMIT_MIN_MB,
-                        max: STORAGE_LIMIT_MAX_MB,
-                        suffix: Some("mb"),
-                    },
-                )
-                .path("clipboard.history.storageLimitMb")
-                .keywords(&["storage", "limit", "size", "quota", "disk"])
-                .advanced(),
-                Setting::new(
-                    "localData.storageLimitAction",
-                    Control::Segmented(Options::Values(STORAGE_LIMIT_ACTIONS)),
-                )
-                .path("clipboard.history.storageLimitAction")
-                .keywords(&["storage", "limit", "cleanup", "remind"])
-                .advanced(),
-            ],
-        },
-    ]
-}
-
-fn data_sections() -> Vec<Section> {
-    vec![
-        Section {
-            id: "overview",
-            settings: vec![
-                Setting::new("overview.dashboard", Control::StorageOverview).keywords(&[
-                    "overview",
-                    "statistics",
-                    "storage",
-                    "usage",
-                    "count",
-                    "category",
-                    "trend",
-                    "source",
-                ]),
+                Setting::new("localData.dataDirectory", Control::Action { danger: false })
+                    .keywords(&["database", "sqlite", "local", "cache", "image", "icon"]),
+                Setting::new("localData.cleanCache", Control::Action { danger: false })
+                    .keywords(&["cache", "clean", "storage"]),
+                Setting::new("localData.missingFiles", Control::Action { danger: false })
+                    .keywords(&["missing files", "broken links", "失效文件", "清理"]),
             ],
         },
         Section {
@@ -1192,12 +1264,8 @@ fn data_sections() -> Vec<Section> {
             ],
         },
         Section {
-            id: "localData",
+            id: "clearHistory",
             settings: vec![
-                Setting::new("localData.dataDirectory", Control::Action { danger: false })
-                    .keywords(&["database", "sqlite", "local", "cache", "image", "icon"]),
-                Setting::new("localData.cleanCache", Control::Action { danger: false })
-                    .keywords(&["cache", "clean", "storage"]),
                 Setting::new("localData.clearHistory", Control::Action { danger: true })
                     .keywords(&["clear", "history", "records", "delete"]),
             ],
@@ -1241,17 +1309,14 @@ fn about_sections() -> Vec<Section> {
                 )
                 .keywords(&[
                     "feedback", "bug", "report", "problem", "issue", "log", "反馈", "日志",
-                ])
-                .advanced(),
+                ]),
                 Setting::new("localData.logDirectory", Control::Action { danger: false })
-                    .keywords(&["log", "diagnostic"])
-                    .advanced(),
+                    .keywords(&["log", "diagnostic"]),
                 Setting::new(
                     "diagnostics.resetPreferences",
                     Control::Action { danger: true },
                 )
-                .keywords(&["reset", "preferences"])
-                .advanced(),
+                .keywords(&["reset", "preferences"]),
             ],
         },
     ]
@@ -1259,7 +1324,7 @@ fn about_sections() -> Vec<Section> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use serde_json::Value;
 
@@ -1267,6 +1332,38 @@ mod tests {
 
     fn pointer(path: &str) -> String {
         format!("/{}", path.replace('.', "/"))
+    }
+
+    #[test]
+    fn tab_subgroups_keep_related_rows_together() {
+        for (sections, section_id, expected) in [
+            (
+                appearance_sections(),
+                "cards",
+                [
+                    "appearance.textMaxLines",
+                    "appearance.imageMaxHeight",
+                    "appearance.fileMaxCount",
+                ],
+            ),
+            (
+                shortcut_sections(),
+                "globalShortcuts",
+                [
+                    "shortcuts.screenshot",
+                    "shortcuts.screenshotOcr",
+                    "shortcuts.screenshotTranslate",
+                ],
+            ),
+        ] {
+            let ids = sections
+                .iter()
+                .filter(|section| section.id == section_id)
+                .flat_map(|section| &section.settings)
+                .map(|setting| setting.id)
+                .collect::<Vec<_>>();
+            assert!(ids.ends_with(&expected), "{section_id}: {ids:?}");
+        }
     }
 
     #[test]
@@ -1311,15 +1408,16 @@ mod tests {
                 TabId::Window,
                 TabId::Paste,
                 TabId::Capture,
+                TabId::Organize,
+                TabId::Data,
                 TabId::Sync,
                 TabId::Extensions,
-                TabId::Data,
                 TabId::About,
             ]
         );
         assert!(tabs[..3].iter().all(|tab| tab.group == Group::App));
-        assert!(tabs[3..6].iter().all(|tab| tab.group == Group::Clipboard));
-        assert!(tabs[6..].iter().all(|tab| tab.group == Group::Data));
+        assert!(tabs[3..7].iter().all(|tab| tab.group == Group::Clipboard));
+        assert!(tabs[7..].iter().all(|tab| tab.group == Group::Data));
         let find = |id| {
             tabs.iter()
                 .find_map(|tab| {
@@ -1337,14 +1435,51 @@ mod tests {
             find("appearance.language"),
             (TabId::General, "startup", false)
         );
-        assert_eq!(find("actions.visible"), (TabId::Appearance, "cards", true));
+        assert_eq!(find("actions.visible"), (TabId::Appearance, "cards", false));
         assert_eq!(
             find("appearance.panelLayout"),
-            (TabId::Window, "window", false)
+            (TabId::Appearance, "layout", false)
         );
         assert_eq!(
+            find("appearance.headerRow"),
+            (TabId::Appearance, "cards", false)
+        );
+        assert_eq!(
+            find("search.defaultFocus"),
+            (TabId::Window, "search", false)
+        );
+        assert_eq!(
+            find("appearance.showOriginalPreview"),
+            (TabId::Window, "preview", false)
+        );
+        assert_eq!(find("capture.order"), (TabId::Capture, "capture", false));
+        assert_eq!(
+            find("source.excludedApps"),
+            (TabId::Capture, "sensitive", false)
+        );
+        assert_eq!(
+            find("organizing.customGroups"),
+            (TabId::Organize, "organizing", false)
+        );
+        assert_eq!(
+            find("autoGroupRules"),
+            (TabId::Organize, "organizeRules", false)
+        );
+        assert_eq!(
+            find("customRules"),
+            (TabId::Organize, "organizeRules", false)
+        );
+        assert_eq!(find("copy.updateOnReuse"), (TabId::Organize, "sort", false));
+        assert_eq!(
+            find("actions.deleteConfirm"),
+            (TabId::Data, "deleteProtection", false)
+        );
+        for id in ["history.retention", "history.maxCount", "history.rules"] {
+            assert_eq!(find(id), (TabId::Data, "retention", false));
+        }
+        assert_eq!(
             find("localData.storageLimit"),
-            (TabId::Capture, "cleanup", true)
+            (TabId::Data, "cleanup", false)
         );
         assert_eq!(
             find("control.reopenOnboarding"),
@@ -1352,10 +1487,10 @@ mod tests {
         );
         assert_eq!(
             find("diagnostics.reportProblem"),
-            (TabId::About, "diagnostics", true)
+            (TabId::About, "diagnostics", false)
         );
-        assert_eq!(tabs[8].sections[0].settings[0].id, "overview.dashboard");
-        // Onboarding consumes this entire list, including advanced shortcuts.
+        assert_eq!(tabs[7].sections[0].settings[0].id, "overview.dashboard");
+        // 首次引导使用独立的快捷键列表。
         assert!(
             shortcut_settings()
                 .iter()
@@ -1364,26 +1499,91 @@ mod tests {
     }
 
     #[test]
-    fn custom_cleanup_rules_stay_visible_even_when_disabled() {
-        let sections = capture_sections();
+    fn appearance_and_shortcuts_have_three_sections_without_advanced_rows() {
+        for (sections, names) in [
+            (appearance_sections(), ["appearance", "layout", "cards"]),
+            (
+                shortcut_sections(),
+                ["globalShortcuts", "panelShortcuts", "shortcutPause"],
+            ),
+        ] {
+            assert_eq!(
+                sections
+                    .iter()
+                    .map(|section| section.id)
+                    .collect::<Vec<_>>(),
+                names
+            );
+            assert!(
+                sections
+                    .iter()
+                    .flat_map(|section| &section.settings)
+                    .all(|row| !row.advanced)
+            );
+        }
+    }
+
+    #[test]
+    fn portable_navigation_keeps_every_page_and_omits_installed_only_permissions() {
+        let ids = |portable| tabs(portable).iter().map(|tab| tab.id).collect::<Vec<_>>();
+        assert_eq!(ids(true), ids(false));
+        assert!(
+            tabs(true)
+                .iter()
+                .flat_map(|tab| &tab.sections)
+                .all(|section| !section.settings.is_empty()
+                    && section
+                        .settings
+                        .iter()
+                        .all(|row| row.id != "permissions.runAsAdministrator"))
+        );
+    }
+
+    #[test]
+    fn custom_density_keeps_header_and_spacing_dependencies_across_sections() {
+        let mut settings = Settings::default();
+        let sections = appearance_sections();
+        let collapsed = |id: &str, current: &Settings| {
+            sections
+                .iter()
+                .flat_map(|section| &section.settings)
+                .find(|row| row.id == id)
+                .unwrap()
+                .is_collapsed(current)
+        };
+        settings.clipboard.display.density = ListDensity::Standard;
+        assert!(collapsed("appearance.headerRow", &settings));
+        assert!(collapsed("appearance.itemPadding", &settings));
+        settings.clipboard.display.density = ListDensity::Custom;
+        settings.clipboard.display.list_style = ListStyle::Card;
+        assert!(!collapsed("appearance.headerRow", &settings));
+        assert!(!collapsed("appearance.itemPadding", &settings));
+        assert!(!collapsed("appearance.itemGap", &settings));
+        settings.clipboard.display.list_style = ListStyle::Seamless;
+        assert!(collapsed("appearance.itemGap", &settings));
+        assert!(!collapsed("appearance.headerRow", &settings));
+    }
+
+    #[test]
+    fn keep_rules_visible_and_offer_backup_before_clear() {
+        let sections = data_sections();
         let rule = sections
             .iter()
             .flat_map(|section| &section.settings)
             .find(|setting| setting.id == "history.rules")
             .unwrap();
-        let mut settings = Settings::default();
-        assert!(rule.is_advanced(&settings));
-        settings
-            .clipboard
-            .history
-            .rules
-            .push(kwikpaste_core::settings::RetentionRule {
-                enabled: false,
-                ..Default::default()
-            });
-        assert!(!rule.is_advanced(&settings));
-        settings.clipboard.history.rules.clear();
-        assert!(rule.is_advanced(&settings));
+        assert!(!rule.advanced);
+        assert_eq!(
+            sections.last().unwrap().settings[0].id,
+            "localData.clearHistory"
+        );
+        assert_eq!(sections[sections.len() - 2].id, "backup");
+        assert!(
+            sections
+                .iter()
+                .flat_map(|section| &section.settings)
+                .any(|item| item.id == "localData.missingFiles")
+        );
     }
 
     #[test]
@@ -1407,23 +1607,27 @@ mod tests {
     }
 
     #[test]
-    fn children_follow_their_parent_in_the_same_section() {
+    fn children_follow_their_parent_in_the_same_tab() {
         for tab in tabs(false) {
+            let mut seen = HashMap::new();
             for section in &tab.sections {
-                for (index, setting) in section.settings.iter().enumerate() {
-                    let Some(parent) = setting.parent else {
-                        continue;
-                    };
-                    let parent_index = section.settings.iter().position(|item| item.id == parent);
-                    assert_eq!(
-                        setting.advanced,
-                        section.settings[parent_index.unwrap()].advanced
-                    );
-                    assert!(
-                        parent_index.is_some_and(|parent_index| parent_index < index),
-                        "{} must come after {parent}",
-                        setting.id
-                    );
+                assert!(
+                    section.settings.iter().any(|row| !row.advanced),
+                    "{}",
+                    section.id
+                );
+                for setting in &section.settings {
+                    if let Some(parent) = setting.parent {
+                        let (parent_section, advanced) = seen
+                            .get(parent)
+                            .copied()
+                            .unwrap_or_else(|| panic!("{} must come after {parent}", setting.id));
+                        assert_eq!(setting.advanced, advanced);
+                        if setting.id != "appearance.headerRow" {
+                            assert_eq!(parent_section, section.id);
+                        }
+                    }
+                    seen.insert(setting.id, (section.id, setting.advanced));
                 }
             }
         }

@@ -7,12 +7,13 @@ use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, Focusable as _,
     ImageSource, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement,
     Pixels, Rems, RenderImage, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, img, prelude::FluentBuilder as _,
+    Styled, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_base::Selectable;
 use gpui_component::{
     menu::{ContextMenuExt as _, DropdownMenu, PopupMenu, PopupMenuItem},
     popover::Popover,
+    scroll::{Scrollbar, ScrollbarMode},
 };
 
 use crate::{
@@ -25,6 +26,8 @@ type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// gpui-component 菜单的 key context。
 const POPUP_MENU_CONTEXT: &str = "PopupMenu";
+/// 与 gpui-component 的 ContextMenu 贴窗边距保持一致。
+const CONTEXT_MENU_MARGIN: Pixels = px(8.);
 
 /// 菜单项前面的图标。
 #[derive(Clone, Debug)]
@@ -77,7 +80,7 @@ impl MenuItem {
         }
     }
 
-    /// 右侧的快捷键提示（1.x 右键菜单的 accelerator，`text-ant-description text-xs`）。
+    /// 菜单项右侧的快捷键提示。
     pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
         self.shortcut = Some(shortcut.into());
         self
@@ -184,7 +187,10 @@ fn build_menu(
         MenuEntry::Submenu(submenu) => {
             let entries = submenu.entries;
             menu.submenu_with_icon(
-                submenu.icon.map(MenuIcon::kit_icon),
+                submenu.icon.map(|icon| {
+                    icon.kit_icon()
+                        .text_color(theme::semantic(cx).text.secondary)
+                }),
                 submenu.label,
                 window,
                 cx,
@@ -209,17 +215,28 @@ fn build_menu(
     })
 }
 
+/// 选中、危险和禁用状态同时作用于文字和图标。自绘内容需显式跟随父菜单的禁用状态。
 fn menu_item(item: MenuItem, label_max_width: Option<Pixels>, cx: &App) -> PopupMenuItem {
     let tokens = theme::semantic(cx);
+    let menu = theme::components(cx).menu_item;
     let label = item.label;
     let image = item.image;
     let image_placeholder = item.image_placeholder;
     let shortcut = item.shortcut;
-    let danger = item.danger;
-    let color = if danger {
-        tokens.status.danger.text
+    let checked = item.checked;
+    let color = if item.disabled {
+        menu.disabled
+    } else if item.danger {
+        menu.danger
+    } else if checked {
+        tokens.accent.text
     } else {
-        tokens.text.primary
+        menu.foreground
+    };
+    let icon_color = if item.disabled || item.danger || checked {
+        color
+    } else {
+        tokens.text.secondary
     };
     let handler = item.on_click;
 
@@ -266,7 +283,11 @@ fn menu_item(item: MenuItem, label_max_width: Option<Pixels>, cx: &App) -> Popup
                         .flex_none()
                         .whitespace_nowrap()
                         .kp_text(TextSize::Xs)
-                        .text_color(tokens.text.muted)
+                        .text_color(if item.disabled {
+                            menu.disabled
+                        } else {
+                            tokens.text.muted
+                        })
                         .child(shortcut),
                 )
             })
@@ -275,13 +296,14 @@ fn menu_item(item: MenuItem, label_max_width: Option<Pixels>, cx: &App) -> Popup
     .disabled(item.disabled)
     .on_click(move |_, window, cx| handler(window, cx))
     .when_some(item.icon, |entry, icon| {
-        let icon = icon.kit_icon();
-        entry.icon(if danger {
-            icon.text_color(tokens.status.danger.text)
-        } else {
-            icon
-        })
+        entry.icon(icon.kit_icon().text_color(icon_color))
     })
+}
+
+/// 右键菜单溢出时始终提示还有内容；只收窄滑块，不缩小轨道的拖动热区。
+fn context_menu_scrollbar(bar: Scrollbar) -> Scrollbar {
+    bar.mode(ScrollbarMode::Always)
+        .styles(|styles| styles.thumb(|thumb| thumb.width(px(3.))))
 }
 
 /// 给元素挂右键菜单。`build` 在每次打开时调用；返回空列表时不弹出。
@@ -298,6 +320,12 @@ where
     element
         .context_menu(move |menu, window, cx| {
             let entries = build(window, cx);
+            // 靠近底部时 ContextMenu 会把整个菜单上移，无需沿用 PopupMenu 的半窗限高。
+            let margin = CONTEXT_MENU_MARGIN + window.client_inset().unwrap_or_default();
+            let max_height = (window.viewport_size().height - margin * 2.).max(Pixels::ZERO);
+            let menu = menu
+                .max_h(max_height)
+                .scrollbar_style(context_menu_scrollbar);
             let menu = build_menu(menu, entries, None, window, cx);
             if !menu.is_empty() {
                 window.focus(&menu.focus_handle(cx), cx);
@@ -379,6 +407,7 @@ impl MenuTrigger {
 
                 let entries = build(window, cx);
                 let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+                    let menu = menu.scrollbar_style(context_menu_scrollbar);
                     build_menu(menu, entries, None, window, cx)
                 });
                 window.focus(&menu.focus_handle(cx), cx);

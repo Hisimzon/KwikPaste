@@ -60,9 +60,29 @@ pub fn setting_title(setting: &Setting) -> SharedString {
     t(&key)
 }
 
+/// 首次引导、偏好和粘贴失败提示共用当前系统里的权限名称。
+#[cfg(target_os = "macos")]
+pub fn paste_permission_description() -> SharedString {
+    use kwikpaste_os::mac::permissions::{PastePermission, paste_permission};
+
+    t(match paste_permission() {
+        PastePermission::Accessibility => {
+            "preferences:schema.settings.permissions.accessibility.description"
+        }
+        PastePermission::DeviceControl => {
+            "preferences:schema.settings.permissions.accessibility.deviceControl"
+        }
+        PastePermission::ProtectionOverride => {
+            "preferences:schema.settings.permissions.accessibility.protectionOverride"
+        }
+    })
+}
+
 /// 说明是可选的：标题已经说清楚的设置不写说明。官网、源码两行显示网址。
 pub fn setting_description(setting: &Setting) -> SharedString {
     match setting.id {
+        #[cfg(target_os = "macos")]
+        "permissions.accessibility" => return paste_permission_description(),
         "about.website" => return WEBSITE_URL.into(),
         "about.github" => return REPOSITORY_URL.into(),
         _ => {}
@@ -76,10 +96,12 @@ pub fn setting_key(setting: &Setting, field: &str) -> String {
     format!("preferences:schema.settings.{}.{field}", setting.id)
 }
 
-/// 下拉或分段选项的 `(值, 文案)`。
+/// 下拉、分段和磁贴共用的选项与文案，供搜索和控件使用。
 pub fn options(setting: &Setting) -> Vec<(SharedString, SharedString)> {
-    let (Control::Select(options) | Control::Segmented(options)) = setting.control else {
-        return Vec::new();
+    let options = match setting.control {
+        Control::Select(options) | Control::Segmented(options) => options,
+        Control::Tiles(kind) => Options::Values(kind.values()),
+        _ => return Vec::new(),
     };
     let label = |value: &str| {
         let field = if setting.id == "shortcuts.doubleTap" {
@@ -204,6 +226,29 @@ pub fn with_args(key: &str, args: &[(&str, &str)]) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_choices_keep_their_ordered_values_and_localized_labels() {
+        let rows = super::super::schema::tabs(false)
+            .iter()
+            .flat_map(|tab| &tab.sections)
+            .flat_map(|section| &section.settings);
+        for setting in rows {
+            let Control::Tiles(kind) = setting.control else {
+                continue;
+            };
+            let choices = options(setting);
+            assert_eq!(choices.len(), kind.values().len());
+            for ((value, label), expected) in choices.iter().zip(kind.values()) {
+                assert_eq!(value.as_ref(), *expected);
+                assert!(
+                    !label.is_empty() && !label.starts_with("preferences:"),
+                    "{}",
+                    setting.id
+                );
+            }
+        }
+    }
 
     #[test]
     fn bytes_follow_the_1x_format() {

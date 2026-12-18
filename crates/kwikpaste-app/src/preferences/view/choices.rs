@@ -43,11 +43,12 @@ pub(in crate::preferences) fn segmented(
         .role(Role::RadioGroup)
         .aria_label(label)
         .flex()
-        .flex_none()
+        .flex_wrap()
+        .max_w_full()
         .gap(space(0.5))
-        .p(space(0.5))
+        .p(space(0.75))
         .rounded(theme::radius::MD)
-        .bg(tokens.fill.subtle)
+        .bg(tokens.fill.default)
         .when(disabled, |track| {
             track.opacity(theme::components(cx).preferences.choice_disabled_opacity)
         })
@@ -58,18 +59,31 @@ pub(in crate::preferences) fn segmented(
                 .map(|(index, (value, text))| {
                     let checked = selected == Some(value.as_ref());
                     let on_select = on_select.clone();
+                    let icon = match (id, value.as_ref()) {
+                        ("appearance.theme", "auto") => Some(IconName::Monitor),
+                        ("appearance.theme", "light") => Some(IconName::Sun),
+                        ("appearance.theme", "dark") => Some(IconName::Moon),
+                        _ => None,
+                    };
                     segment(
                         SharedString::from(format!("{id}-{value}")),
-                        text,
+                        text.clone(),
                         checked,
                         cx,
                     )
+                    .when_some(icon, |segment, icon| {
+                        segment.child(Icon::new(icon).size(rems(0.875)))
+                    })
+                    .child(text)
                     .role(Role::RadioButton)
                     .aria_toggled(toggled(checked))
                     .aria_position_in_set(index + 1)
                     .aria_size_of_set(count)
+                    .when(disabled, |segment| segment.cursor_not_allowed())
                     .when(!disabled, |segment| {
-                        segment.on_click(move |_, window, cx| on_select(&value, window, cx))
+                        segment
+                            .tab_index(0)
+                            .on_click(move |_, window, cx| on_select(&value, window, cx))
                     })
                 }),
         )
@@ -109,6 +123,8 @@ pub(in crate::preferences) fn tiles(
                 .group(group.clone())
                 .role(Role::RadioButton)
                 .aria_label(name.clone())
+                .tab_index(0)
+                .focus_visible(|style| style.bg(tokens.fill.subtle))
                 .aria_toggled(toggled(checked))
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(values.len())
@@ -196,7 +212,89 @@ fn illustration(kind: TilesKind, value: &str, cx: &App) -> AnyElement {
         TilesKind::ListStyle => list_style_scene(value, tokens),
         TilesKind::PanelLayout => panel_layout_scene(value, tokens),
         TilesKind::WindowPosition => window_position_scene(value, tokens),
+        TilesKind::ScreenshotToolbar => toolbar_scene(value, tokens),
     }
+}
+
+/// 截图工具栏缩略图：三种布局共用当前主题，用圆角、分组和行数区分。
+fn toolbar_scene(value: &str, tokens: &SemanticTokens) -> AnyElement {
+    let capsule = value == "capsule";
+    let stacked = value == "stacked";
+    let icons = |items: &[IconName]| {
+        div()
+            .flex()
+            .items_center()
+            .gap(space(1.))
+            .children(items.iter().map(|icon| {
+                Icon::new(*icon)
+                    .size(space(2.5))
+                    .color(tokens.text.secondary)
+            }))
+    };
+    let tools = icons(&[
+        IconName::Pointer,
+        IconName::Square,
+        IconName::ArrowUpRight,
+        IconName::PenLine,
+    ]);
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(space(1.))
+        .child(icons(&[IconName::ScanText, IconName::Languages]))
+        .child(div().w(space(0.25)).h(space(2.5)).bg(tokens.border.strong))
+        .child(
+            Icon::new(IconName::Download)
+                .size(space(2.5))
+                .color(tokens.text.secondary),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(tokens.accent.solid)
+                .rounded(space(if capsule { 2. } else { 0.75 }))
+                .w(space(5.))
+                .h(space(3.5))
+                .child(
+                    Icon::new(IconName::Copy)
+                        .size(space(2.5))
+                        .color(tokens.text.on_accent),
+                ),
+        );
+
+    canvas(tokens.surface.panel)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(space(1.))
+                .when(stacked, |row| row.flex_col())
+                .px(space(1.5))
+                .py(space(1.))
+                .border_1()
+                .border_color(tokens.border.default)
+                .rounded(space(if capsule { 4. } else { 1.5 }))
+                .bg(tokens.surface.overlay)
+                .child(if capsule {
+                    icons(&[IconName::PenLine, IconName::ChevronDown])
+                } else {
+                    tools
+                })
+                .child(div().bg(tokens.border.default).map(|line| {
+                    if stacked {
+                        line.h(space(0.25)).w_full()
+                    } else {
+                        line.w(space(0.25)).h(space(2.5))
+                    }
+                }))
+                .child(actions),
+        )
+        .into_any_element()
 }
 
 /// 示意图的底：铺满磁贴，子元素按比例绝对定位。

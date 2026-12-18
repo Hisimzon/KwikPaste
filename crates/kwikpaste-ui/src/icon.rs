@@ -22,6 +22,7 @@ pub enum IconName {
     ChevronRight,
     /// 1.x `i-lucide:circle-check`：复制成功。
     CircleCheck,
+    CircleX,
     /// 1.x `i-lucide:clipboard-paste`：粘贴。
     ClipboardPaste,
     /// 1.x `i-lucide:clipboard-type`：纯文本粘贴。
@@ -129,6 +130,24 @@ pub enum IconName {
     Trash2,
     /// `lucide:type`：富文本类型。
     Type,
+    /// 截图扩展的标注工具、撤销重做和长截图。
+    Pointer,
+    Square,
+    Circle,
+    ArrowUpRight,
+    Minus,
+    PenLine,
+    Highlighter,
+    NumberCircle,
+    Mosaic,
+    Droplet,
+    Eraser,
+    Undo,
+    Redo,
+    ScrollText,
+    Play,
+    Pause,
+    SquareFill,
     /// 自绘标题栏的窗口按钮（Fluent 字形）。
     WindowClose,
     WindowMaximize,
@@ -193,6 +212,23 @@ impl IconName {
             Self::TriangleAlert => "lucide-triangle-alert.svg",
             Self::Trash => "lucide-trash.svg",
             Self::Trash2 => "lucide-trash-2.svg",
+            Self::Pointer => "lucide-mouse-pointer-2.svg",
+            Self::Square => "lucide-square.svg",
+            Self::Circle => "lucide-circle.svg",
+            Self::ArrowUpRight => "lucide-move-up-right.svg",
+            Self::Minus => "lucide-minus.svg",
+            Self::PenLine => "lucide-pen-line.svg",
+            Self::Highlighter => "lucide-highlighter.svg",
+            Self::NumberCircle => "ph-number-circle-one-bold.svg",
+            Self::Mosaic => "lucide-grid-3x3.svg",
+            Self::Droplet => "lucide-droplet.svg",
+            Self::Eraser => "lucide-eraser.svg",
+            Self::Undo => "lucide-undo-2.svg",
+            Self::Redo => "lucide-redo-2.svg",
+            Self::ScrollText => "lucide-scroll-text.svg",
+            Self::Play => "lucide-play.svg",
+            Self::Pause => "lucide-pause.svg",
+            Self::SquareFill => "ph-square-fill.svg",
             _ => return None,
         })
     }
@@ -204,6 +240,7 @@ impl IconName {
         Some(match self {
             Self::Check => Kit::Check,
             Self::ChevronDown => Kit::ChevronDown,
+            Self::CircleX => Kit::CircleX,
             Self::Close => Kit::Close,
             Self::Copy => Kit::Copy,
             Self::Delete => Kit::Delete,
@@ -298,6 +335,9 @@ mod tests {
         let all = [
             IconName::Check,
             IconName::CircleCheck,
+            IconName::CircleX,
+            IconName::Info,
+            IconName::TriangleAlert,
             IconName::ClipboardPaste,
             IconName::ClipboardType,
             IconName::CopyCheck,
@@ -325,6 +365,23 @@ mod tests {
             IconName::Trash,
             IconName::Trash2,
             IconName::PushPin,
+            IconName::Pointer,
+            IconName::Square,
+            IconName::Circle,
+            IconName::ArrowUpRight,
+            IconName::Minus,
+            IconName::PenLine,
+            IconName::Highlighter,
+            IconName::NumberCircle,
+            IconName::Mosaic,
+            IconName::Droplet,
+            IconName::Eraser,
+            IconName::Undo,
+            IconName::Redo,
+            IconName::ScrollText,
+            IconName::Play,
+            IconName::Pause,
+            IconName::SquareFill,
         ];
         for icon in all {
             match (icon.exported(), icon.kit()) {

@@ -4290,7 +4290,7 @@ dependencies = [
 
 [[package]]
 name = "kwikpaste-app"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4305,6 +4305,7 @@ dependencies = [
  "image",
  "kwikpaste-core",
  "kwikpaste-os",
+ "kwikpaste-setup",
  "kwikpaste-ui",
  "kwikpaste-updater",
  "libc",
@@ -4323,7 +4324,7 @@ dependencies = [
 
 [[package]]
 name = "kwikpaste-core"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4391,15 +4392,45 @@ dependencies = [
 
 [[package]]
 name = "kwikpaste-ext-protocol"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "kwikpaste-ext-translate"
+name = "kwikpaste-ext-screenshot"
 version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "block2 0.6.2",
+ "chrono",
+ "dirs 6.0.0",
+ "futures",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "gpui-pre-windows",
+ "image",
+ "kwikpaste-ext-protocol",
+ "kwikpaste-ui",
+ "libc",
+ "log",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
+ "raw-window-handle",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "kwikpaste-ext-translate"
+version = "1.2.0"
 dependencies = [
  "kwikpaste-ext-protocol",
  "reqwest",
@@ -4409,7 +4440,7 @@ dependencies = [
 
 [[package]]
 name = "kwikpaste-os"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -4417,9 +4448,11 @@ dependencies = [
  "block2 0.6.2",
  "dispatch2",
  "kwikpaste-core",
+ "libc",
  "log",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
@@ -4432,8 +4465,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "kwikpaste-setup"
+version = "2.1.1"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "log",
+ "lzma-rust2",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.62.2",
+ "windows-registry 0.6.1",
+]
+
+[[package]]
 name = "kwikpaste-ui"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -4447,7 +4496,7 @@ dependencies = [
 
 [[package]]
 name = "kwikpaste-updater"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4715,6 +4764,15 @@ dependencies = [
  "float_next_after",
  "lyon_path",
  "num-traits",
+]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
+dependencies = [
+ "sha2 0.11.0",
 ]
 
 [[package]]
@@ -5425,6 +5483,7 @@ checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.4",
  "objc2-core-foundation",
  "objc2-io-surface",
@@ -5613,7 +5672,9 @@ checksum = "74b7c5390f477482f001bc354d6571a70db7e4f8d5288e860c45521fbce11394"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.4",
+ "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-foundation 0.3.2",

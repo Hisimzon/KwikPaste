@@ -6,6 +6,24 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const OCR_PROTOCOL: u32 = 2;
 pub const WETYPE_PROTOCOL: u32 = 1;
 pub const TRANSLATE_PROTOCOL: u32 = 1;
+pub const SCREENSHOT_PROTOCOL: u32 = 2;
+/// 截图调用 OCR 和翻译扩展时使用的固定标识；普通历史任务使用记录 ID。
+pub const SCREENSHOT_JOB: &str = "screenshot";
+/// 仅新宿主用这个标识请求中间帧。旧扩展仍然只回一帧 Translate。
+pub const STREAM_SCREENSHOT_JOB: &str = "screenshot-stream";
+pub const TOKENHUB_WARM_ARG: &str = "--warm-tokenhub";
+pub const HY_REPLAY_ARG: &str = "--selftest-hy-replay";
+pub const HY_REPLAY_ENV: &str = "KWIKPASTE_TEST_HY_REPLAY";
+pub const TOKENHUB_URL: &str = "https://tokenhub.tencentmaas.com/v1";
+pub const HY_MT_MODELS: [&str; 3] = ["hy-mt3-lite", "hy-mt3-plus", "hy-mt3-pro"];
+/// 前台截图专用的 PP-OCR 进程。旧版模型会忽略这个参数。
+pub const SCREENSHOT_OCR_ARG: &str = "--screenshot";
+/// 分批翻译中有多个服务实际贡献了译文。
+pub const MIXED_PROVIDERS: &str = "mixed-providers";
+/// 截图译文完全来自本地界面术语或上一张图里的同名控件。
+pub const LOCAL_TERMS: &str = "local-terms";
+/// v1 截图扩展通过任务标识前缀声明能接收增量命令。旧版只发数字，始终只回最终帧。
+pub const PROGRESS_JOB_PREFIX: &str = "progress-";
 pub const WETYPE_MAX_TEXT_BYTES: usize = 1024 * 1024;
 pub const WETYPE_MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -124,7 +142,7 @@ pub enum TranslateRequest {
         text: String,
         /// 首选语言：原文不是它时译成它。
         first: String,
-        /// 第二语言：原文是首选语言时译成它。
+        /// 第二语言：原文是首选语言时译成它。手动模式下两个语言相同表示固定目标。
         second: String,
         /// 自动模式：原文是首选语言或语种拿不准时返回 `Skipped`，不联网。
         auto: bool,
@@ -149,6 +167,16 @@ pub enum TranslateEngine {
     },
 }
 
+impl TranslateEngine {
+    /// 仅为官方翻译模型启用专用协议。自定义网关和自定义提示保持原有请求格式。
+    pub fn tokenhub_translation(&self) -> bool {
+        matches!(self, Self::OpenAi { base_url, model, prompt: None, .. }
+            if base_url.trim_end_matches('/') == TOKENHUB_URL
+                && (HY_MT_MODELS.contains(&model.as_str())
+                    || matches!(model.as_str(), "hy-mt2-lite" | "hy-mt2-plus" | "hy-mt2-pro")))
+    }
+}
+
 /// 用户指定的免费翻译服务；序列化值和 `TranslateOutcome::Done::provider` 相同。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -162,6 +190,13 @@ pub enum FreeService {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "tag", deny_unknown_fields)]
 pub enum TranslateResponse {
+    /// 仅 STREAM_SCREENSHOT_JOB 可收到。序号从当前批次的 0 开始，最终帧仍含全部行。
+    Progress {
+        job_id: String,
+        index: usize,
+        text: String,
+        target: String,
+    },
     Translate {
         job_id: String,
         outcome: TranslateOutcome,
@@ -194,6 +229,151 @@ pub enum TranslateFailure {
     RateLimited,
     Unsupported,
     Other,
+}
+
+/// 截图扩展：主程序 → 扩展。帧上限用 [`MAX_FRAME_BYTES`]，正文只有路径和文字。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "tag", deny_unknown_fields)]
+pub enum ScreenshotCommand {
+    /// 快捷键按下；覆盖层已打开时扩展忽略。
+    Start { mode: ScreenshotMode },
+    /// 启动后立刻发一次，之后任何一项变化都重发整份。
+    Context(ScreenshotContext),
+    /// 只向声明支持增量的任务发送。offset 是原段落索引，最终 Reply 仍包含完整译文。
+    /// 首帧可以与原文等长，空项表示仍待翻译。后续连续批次从零开始。
+    TranslationProgress {
+        job_id: String,
+        offset: usize,
+        texts: Vec<String>,
+    },
+    /// 对扩展请求的回复，`job_id` 原样带回。
+    Reply {
+        job_id: String,
+        result: ScreenshotReply,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotContext {
+    /// 外观设置值：`auto`（跟随系统，由扩展读窗口外观）/ `light` / `dark`。
+    pub theme: String,
+    /// 外观里的文字大小倍数。
+    pub text_scale: f32,
+    /// `zh-CN` / `en-US`。
+    pub locale: String,
+    /// 截图选中的 PP-OCR 模型可用，与剪贴板历史的识别开关独立。
+    pub ocr: bool,
+    pub translate: TranslateAvailability,
+    /// 翻译设置里的首选语言和第二语言（BCP 47）。
+    pub first_language: String,
+    pub second_language: String,
+    /// 截图存入剪贴板历史。
+    pub store_history: bool,
+    /// 协议 1 严格拒绝未知字段，宿主给旧扩展发上下文时须省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolbar_layout: Option<ScreenshotToolbarLayout>,
+}
+
+/// 同时用于宿主的持久化设置与截图扩展的上下文。
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenshotToolbarLayout {
+    #[default]
+    Capsule,
+    Grouped,
+    Stacked,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ScreenshotMode {
+    /// 框选后停在截图视图（标注、复制、保存、贴图、长截图）。
+    Capture,
+    /// 框选后直接识字。
+    Ocr,
+    /// 框选后直接翻译。
+    Translate,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TranslateAvailability {
+    Ready,
+    NotInstalled,
+    Offline,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "tag", deny_unknown_fields)]
+pub enum ScreenshotReply {
+    /// `engine` 是选中的 PP-OCR 扩展 id，显示名由截图扩展提供。
+    Recognized {
+        lines: Vec<TextLine>,
+        engine: String,
+    },
+    /// `texts` 与请求里的段落一一对应。
+    Translated {
+        texts: Vec<String>,
+        source: Option<String>,
+        target: String,
+        provider: String,
+    },
+    Done,
+    Failed {
+        message: String,
+    },
+}
+
+/// 截图扩展 → 主程序。除 `CaptureFailed` 外都会收到一个 `Reply`。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "tag", deny_unknown_fields)]
+pub enum ScreenshotEvent {
+    Recognize {
+        job_id: String,
+        path: String,
+    },
+    /// `target` 为空时按翻译设置的方向规则。
+    Translate {
+        job_id: String,
+        paragraphs: Vec<String>,
+        target: Option<String>,
+    },
+    Copy {
+        job_id: String,
+        content: ScreenshotContent,
+    },
+    /// 贴到屏幕；`original` 是译图对应的原图。
+    Pin {
+        job_id: String,
+        path: String,
+        original: Option<String>,
+    },
+    /// 只在 `store_history` 开着时发；`lines` 是关闭时已识别的行，坐标相对这张图。
+    Store {
+        job_id: String,
+        path: String,
+        lines: Vec<TextLine>,
+    },
+    /// 所有屏都没截到，覆盖层不会打开。
+    CaptureFailed {
+        reason: CaptureFailure,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "tag", deny_unknown_fields)]
+pub enum ScreenshotContent {
+    Text { text: String },
+    Image { path: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "tag", deny_unknown_fields)]
+pub enum CaptureFailure {
+    /// macOS 没有屏幕录制权限。
+    Permission,
+    Other {
+        message: String,
+    },
 }
 
 /// 复用调用方缓冲区；仅帧边界上的 EOF 正常，半帧或未知 tag 必须拒绝。
@@ -413,6 +593,124 @@ mod tests {
             read_frame::<TranslateResponse>(&mut reader, &mut buffer)?,
             Some(response)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_screenshot_context_keeps_its_wire_shape() -> serde_json::Result<()> {
+        let frame = serde_json::json!({
+            "tag": "Context", "theme": "dark", "text_scale": 1.0, "locale": "zh-CN",
+            "ocr": false, "translate": "Offline", "first_language": "zh-Hans",
+            "second_language": "en", "store_history": true
+        });
+        let command: ScreenshotCommand = serde_json::from_value(frame.clone())?;
+        assert_eq!(serde_json::to_value(command)?, frame);
+        Ok(())
+    }
+
+    #[test]
+    fn screenshot_frames_roundtrip() -> io::Result<()> {
+        let line = TextLine {
+            text: "Hello".into(),
+            quad: [[0.1, 0.2], [0.8, 0.2], [0.8, 0.3], [0.1, 0.3]],
+        };
+        let commands = [
+            ScreenshotCommand::Start {
+                mode: ScreenshotMode::Capture,
+            },
+            ScreenshotCommand::Start {
+                mode: ScreenshotMode::Translate,
+            },
+            ScreenshotCommand::Context(ScreenshotContext {
+                theme: "auto".into(),
+                text_scale: 1.1,
+                locale: "zh-CN".into(),
+                ocr: true,
+                translate: TranslateAvailability::Offline,
+                first_language: "zh-Hans".into(),
+                second_language: "en".into(),
+                store_history: false,
+                toolbar_layout: Some(ScreenshotToolbarLayout::Stacked),
+            }),
+            ScreenshotCommand::Reply {
+                job_id: "1".into(),
+                result: ScreenshotReply::Recognized {
+                    lines: vec![line.clone()],
+                    engine: "ocr-small".into(),
+                },
+            },
+            ScreenshotCommand::Reply {
+                job_id: "2".into(),
+                result: ScreenshotReply::Translated {
+                    texts: vec!["你好".into()],
+                    source: Some("en".into()),
+                    target: "zh-Hans".into(),
+                    provider: "volc".into(),
+                },
+            },
+            ScreenshotCommand::TranslationProgress {
+                job_id: format!("{PROGRESS_JOB_PREFIX}2"),
+                offset: 12,
+                texts: vec!["第十三段".into()],
+            },
+            ScreenshotCommand::Reply {
+                job_id: "3".into(),
+                result: ScreenshotReply::Failed {
+                    message: "offline".into(),
+                },
+            },
+        ];
+        let events = [
+            ScreenshotEvent::Recognize {
+                job_id: "1".into(),
+                path: "C:\\临时\\a.png".into(),
+            },
+            ScreenshotEvent::Translate {
+                job_id: "2".into(),
+                paragraphs: vec!["Hello world".into()],
+                target: None,
+            },
+            ScreenshotEvent::Copy {
+                job_id: "3".into(),
+                content: ScreenshotContent::Text {
+                    text: "#5B8CF7".into(),
+                },
+            },
+            ScreenshotEvent::Pin {
+                job_id: "4".into(),
+                path: "/tmp/b.png".into(),
+                original: Some("/tmp/a.png".into()),
+            },
+            ScreenshotEvent::Store {
+                job_id: "5".into(),
+                path: "/tmp/a.png".into(),
+                lines: vec![line],
+            },
+            ScreenshotEvent::CaptureFailed {
+                reason: CaptureFailure::Permission,
+            },
+        ];
+        let mut wire = Vec::new();
+        let mut buffer = Vec::new();
+        for command in &commands {
+            write_frame(&mut wire, command, &mut buffer)?;
+        }
+        for event in &events {
+            write_frame(&mut wire, event, &mut buffer)?;
+        }
+        let mut reader = Cursor::new(wire);
+        for command in commands {
+            assert_eq!(
+                read_frame::<ScreenshotCommand>(&mut reader, &mut buffer)?,
+                Some(command)
+            );
+        }
+        for event in events {
+            assert_eq!(
+                read_frame::<ScreenshotEvent>(&mut reader, &mut buffer)?,
+                Some(event)
+            );
+        }
         Ok(())
     }
 

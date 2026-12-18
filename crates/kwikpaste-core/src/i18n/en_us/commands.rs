@@ -27,12 +27,17 @@ pub fn label(key: Key) -> &'static str {
         Key::SplitTextOnly => "Only text records can be split into words",
         Key::SplitSensitiveRedacted => "Sensitive content is redacted and can't be split",
         Key::TranslateUnavailable => "The translation extension is not enabled",
+        Key::ScreenshotNeedsPpOcr => "Select a PP-OCR model in Extensions → Screenshot",
+        Key::ScreenshotPpOcrFailed => "PP-OCR recognition failed. Retry or change the model in Screenshot settings.",
+        Key::TranslationMisaligned => "The translation did not match the source paragraphs. The original was kept.",
         Key::TranslateNotTranslatable => {
             "This item cannot be translated: only non-sensitive text up to 5,000 characters is supported"
         }
         Key::TranslateNotConfigured => {
             "Fill in the AI endpoint address and model under Preferences → Extensions → Translation first"
         }
+        Key::ScreenshotTranslateTimeout => "Screenshot translation timed out. Retry or switch translation services.",
+        Key::TranslateOffline => "Translation is unavailable in offline mode",
         Key::TranslationMissing => "This item has no translation yet",
         Key::PortableStorageFixed => {
             "KwikPaste Portable always keeps its data in the data folder next to the app"
@@ -42,6 +47,7 @@ pub fn label(key: Key) -> &'static str {
         Key::StorageTargetHasData => "The target directory already contains KwikPaste data",
         Key::StorageInsideInstallDir => "The data directory can't be inside the KwikPaste install folder; it may be deleted on uninstall or reinstall",
         Key::StorageCustomUnavailable => "The custom data directory is unavailable. Reconnect it and restart KwikPaste before changing directories",
+        Key::OfflineMode => "Offline mode is on. Turn it off in Preferences → General",
         Key::SyncNotRunning => "Turn on LAN sync first",
         Key::SyncInvalidCode => "The pairing code is 6 digits",
         Key::RemoteInvalidCode => "The pairing code is 8 digits",

@@ -3,10 +3,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kwikpaste_core::extensions::InstalledExtension;
+use kwikpaste_core::extensions::{InstalledExtension, OCR_TIERS, OcrTarget};
 use kwikpaste_core::runtime::hop;
 use kwikpaste_core::{Core, Result};
-use kwikpaste_ext_protocol::{OCR_PROTOCOL, TRANSLATE_PROTOCOL, WETYPE_PROTOCOL};
+use kwikpaste_ext_protocol::{
+    OCR_PROTOCOL, SCREENSHOT_PROTOCOL, TRANSLATE_PROTOCOL, WETYPE_PROTOCOL,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{DownloadProgress, UpdaterUi, lock, other};
@@ -15,6 +17,7 @@ const KNOWN: &[(&str, u32)] = &[
     ("ocr", OCR_PROTOCOL),
     ("wetype", WETYPE_PROTOCOL),
     ("translate", TRANSLATE_PROTOCOL),
+    ("screenshot", SCREENSHOT_PROTOCOL),
     #[cfg(target_os = "windows")]
     ("ocr-tiny", OCR_PROTOCOL),
     #[cfg(target_os = "windows")]
@@ -52,6 +55,8 @@ pub struct ExtensionStatus {
     pub installed: Option<InstalledExtension>,
     pub operation: OperationState,
     pub update_available: bool,
+    /// 仅用于 PP-OCR，损坏或不兼容时仍保留卸载入口。
+    pub ocr_model_ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,6 +148,9 @@ impl ExtensionManager {
                 ExtensionStatus {
                     id: card.id.to_owned(),
                     update_available: needs_update(card.catalog.as_ref(), installed.as_ref()),
+                    ocr_model_ready: installed
+                        .as_ref()
+                        .is_some_and(|i| self.0.core.ocr_model_ready(card.id, i)),
                     catalog: card.catalog.clone(),
                     installed,
                     operation: card.operation.clone(),
@@ -163,6 +171,14 @@ impl ExtensionManager {
     /// 安装当前目录中兼容的版本；未刷新或服务器不可用时返回卡片错误。
     pub async fn install(&self, id: String) -> Result<()> {
         self.change(id, Change::Install).await
+    }
+
+    /// 已安装的模型可离线切换；新模型先走既有的下载和签名校验流程。
+    pub async fn select_ocr_model(&self, id: String, target: OcrTarget) -> Result<()> {
+        if !(OCR_TIERS.contains(&id.as_str()) || target == OcrTarget::History && id == "ocr") {
+            return Err(other("invalid OCR model"));
+        }
+        self.change(id, Change::SelectOcr(target)).await
     }
 
     pub async fn uninstall(&self, id: String) -> Result<()> {
@@ -225,6 +241,7 @@ impl ExtensionManager {
     }
 
     async fn catalog(&self) -> Result<Vec<CatalogEntry>> {
+        self.0.core.ensure_online()?;
         match &self.0.source {
             #[cfg(debug_assertions)]
             Source::Dev => dev_catalog(&std::env::current_exe().map_err(anyhow::Error::from)?),
@@ -278,6 +295,22 @@ impl ExtensionManager {
                 self.set_operation(id, OperationState::Installing);
                 self.0.core.uninstall_extension(id).await
             }
+            Change::SelectOcr(target) => {
+                async {
+                    if id != "ocr"
+                        && !self
+                            .0
+                            .core
+                            .installed_extensions()
+                            .get(id)
+                            .is_some_and(|entry| self.0.core.ocr_model_ready(id, entry))
+                    {
+                        self.install_inner(id).await?;
+                    }
+                    self.0.core.select_ocr_model(target, id).await
+                }
+                .await
+            }
             Change::Enabled(enabled) => self.0.core.set_extension_enabled(id, enabled).await,
         };
         self.set_operation(
@@ -293,6 +326,7 @@ impl ExtensionManager {
     }
 
     async fn install_inner(&self, id: &str) -> Result<()> {
+        self.0.core.ensure_online()?;
         let entry = lock(&self.0.cards)
             .iter()
             .find(|card| card.id == id)
@@ -353,17 +387,18 @@ impl ExtensionManager {
 
 enum Change {
     Install,
+    SelectOcr(OcrTarget),
     AutoUpdate,
     Uninstall,
     Enabled(bool),
 }
 
-/// 不比较版本大小：撤回后的旧版本也必须替换；未知 ID 或不同协议永远不更新。
+/// 只接受宿主支持的目录项。撤回版本也要替换，开发版的版本号固定，协议升级时仍须换掉旧程序。
 fn needs_update(entry: Option<&CatalogEntry>, installed: Option<&InstalledExtension>) -> bool {
     match (entry, installed) {
         (Some(entry), Some(installed)) => {
             KNOWN.contains(&(entry.id.as_str(), entry.protocol))
-                && entry.version != installed.version
+                && (entry.version != installed.version || entry.protocol != installed.protocol)
         }
         _ => false,
     }

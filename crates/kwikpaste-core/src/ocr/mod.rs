@@ -1,8 +1,10 @@
-//! 事件驱动的 OCR 调度：闲置时不保留线程、连接、管道、图片或文本缓冲。
+//! 事件驱动的历史 OCR 调度。截图单独保留短暂的热进程和最近一份识别结果。
 mod client;
 mod db;
+mod screenshot;
 pub use kwikpaste_ext_protocol as protocol;
 pub use protocol::{OcrSupport, TextLine as ImageTextLine};
+pub(crate) use screenshot::recognize_file;
 #[cfg(test)]
 mod tests;
 
@@ -95,6 +97,8 @@ struct State {
     suspended: usize,
     stopped: bool,
     child: Option<client::ChildHandle>,
+    screenshot: Option<screenshot::Recent>,
+    active_shot: Option<client::ChildHandle>,
 }
 
 #[derive(Default)]
@@ -242,21 +246,29 @@ impl Scheduler {
         {
             task.abort();
         }
-        let child = {
+        let (child, active, idle) = {
             let mut state = self.state();
             state.generation = state.generation.wrapping_add(1);
-            state.child.clone()
+            (
+                state.child.clone(),
+                state.active_shot.take(),
+                state.screenshot.take(),
+            )
         };
-        if let Some(child) = child {
+        for child in [child, active].into_iter().flatten() {
             client::kill(&child);
         }
+        drop(idle);
     }
 
     /// 换库/删行前暂停并等待专用连接真正关闭，RAII 在成功和失败路径都恢复调度。
     pub(crate) async fn suspend(&self) -> Suspension {
         let inactive = {
             let state = self.state();
-            !state.running && state.child.is_none()
+            !state.running
+                && state.child.is_none()
+                && state.active_shot.is_none()
+                && state.screenshot.is_none()
         };
         if inactive
             && self
@@ -282,6 +294,7 @@ impl Scheduler {
     pub(crate) async fn shutdown(&self) {
         self.state().stopped = true;
         let _guard = self.suspend().await;
+        let _pending = self.probe_lock.lock().await;
     }
 }
 
@@ -490,6 +503,28 @@ async fn write_if_current(
     }
     db::save(connection, id, hash, outcome).await?;
     Ok(true)
+}
+
+/// 把已识别的行写成这条图片记录的识别结果，调度器不会再选它。
+pub(crate) async fn save_lines(
+    core: &CoreInner,
+    id: &str,
+    hash: &str,
+    lines: Vec<protocol::TextLine>,
+) -> anyhow::Result<()> {
+    let mut connection = core.db.pool().await.acquire().await?;
+    db::save(
+        &mut connection,
+        id,
+        hash,
+        &Outcome::Done {
+            lines,
+            language: String::new(),
+        },
+    )
+    .await?;
+    core.events.emit(CoreEvent::OcrChanged);
+    Ok(())
 }
 
 impl Core {
