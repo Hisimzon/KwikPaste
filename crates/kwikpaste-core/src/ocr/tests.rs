@@ -845,6 +845,24 @@ fn ocr_search_matches_rows_totals_select_all_and_flags_with_same_predicate() {
         .await
         .unwrap();
         connection.close().await.unwrap();
+
+        let pool = core.0.db.pool().await;
+        let indexes: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT search_pinyin, search_pinyin_initials FROM image_texts WHERE item_id = ?",
+        )
+        .bind(&image.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(indexes.0.unwrap().contains("zhongwen"));
+        assert!(indexes.1.unwrap().starts_with("zw"));
+
+        sqlx::query("UPDATE image_texts SET search_pinyin = NULL, search_pinyin_initials = NULL WHERE item_id = ?")
+            .bind(&image.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::db::pinyin::backfill(&pool).await.unwrap();
     });
     let query = |keyword: &str| ClipboardItemQuery {
         keyword: Some(keyword.into()),
@@ -862,6 +880,8 @@ fn ocr_search_matches_rows_totals_select_all_and_flags_with_same_predicate() {
         "words",
         "50%_",
         "English words",
+        "zhong wen",
+        "zw",
         "sh wo",
     ] {
         let page = block_on(core.list_items(query(keyword))).unwrap();

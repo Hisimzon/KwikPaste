@@ -112,11 +112,64 @@ pub(crate) async fn backfill(pool: &SqlitePool) -> Result<()> {
         .context("failed to load clipboard items for pinyin backfill")?;
 
         if rows.is_empty() {
-            return Ok(());
+            break;
         }
 
         last_rowid = rows.last().map(|row| row.0).unwrap_or(last_rowid);
         write_rows(pool, rows, "backfill").await?;
+    }
+
+    backfill_image_texts(pool).await
+}
+
+/// 旧 OCR 结果也使用与剪贴板正文相同的拼音长度预算,在后台补齐派生索引。
+async fn backfill_image_texts(pool: &SqlitePool) -> Result<()> {
+    let mut last_rowid = 0i64;
+
+    loop {
+        let rows = sqlx::query_as::<_, (i64, String)>(
+            "SELECT rowid, text FROM image_texts
+             WHERE rowid > ? AND status = 'done'
+               AND (search_pinyin IS NULL OR search_pinyin_initials IS NULL)
+             ORDER BY rowid LIMIT ?",
+        )
+        .bind(last_rowid)
+        .bind(BATCH_SIZE)
+        .fetch_all(pool)
+        .await
+        .context("failed to load OCR text for pinyin backfill")?;
+
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        last_rowid = rows.last().map(|row| row.0).unwrap_or(last_rowid);
+        let indexed = tokio::task::spawn_blocking(move || {
+            rows.into_iter()
+                .map(|(rowid, text)| {
+                    let (search_pinyin, search_pinyin_initials) =
+                        build_search_index(Some(&text), None);
+                    (rowid, text, search_pinyin, search_pinyin_initials)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .context("OCR pinyin backfill worker panicked")?;
+
+        for (rowid, text, search_pinyin, search_pinyin_initials) in indexed {
+            sqlx::query(
+                "UPDATE image_texts SET search_pinyin = ?, search_pinyin_initials = ?
+                 WHERE rowid = ? AND status = 'done' AND text = ?
+                   AND (search_pinyin IS NULL OR search_pinyin_initials IS NULL)",
+            )
+            .bind(search_pinyin)
+            .bind(search_pinyin_initials)
+            .bind(rowid)
+            .bind(text)
+            .execute(pool)
+            .await
+            .context("failed to write OCR pinyin backfill")?;
+        }
     }
 }
 

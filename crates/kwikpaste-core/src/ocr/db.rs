@@ -30,8 +30,31 @@ pub(super) async fn save(
         Outcome::Failed { .. } => ("failed", String::new(), None, None),
         Outcome::Skipped { .. } => ("skipped", String::new(), None, None),
     };
-    sqlx::query("INSERT INTO image_texts(item_id, status, text, language, lines, attempts, created_at, updated_at) SELECT id, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM clipboard_items WHERE id = ? AND kind = 'image' AND content_hash = ? ON CONFLICT(item_id) DO UPDATE SET status = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.status ELSE excluded.status END, text = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.text ELSE excluded.text END, language = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.language ELSE excluded.language END, lines = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.lines ELSE excluded.lines END, attempts = MIN(image_texts.attempts + 1, 3), updated_at = excluded.updated_at")
-        .bind(status).bind(text).bind(language).bind(lines).bind(id).bind(hash).execute(connection).await?;
+    let (search_pinyin, search_pinyin_initials) =
+        crate::db::pinyin::build_search_index(Some(&text), None);
+    sqlx::query(
+        "INSERT INTO image_texts(item_id, status, text, language, lines, search_pinyin, search_pinyin_initials, attempts, created_at, updated_at) \
+         SELECT id, ?, ?, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+         FROM clipboard_items WHERE id = ? AND kind = 'image' AND content_hash = ? \
+         ON CONFLICT(item_id) DO UPDATE SET \
+         status = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.status ELSE excluded.status END, \
+         text = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.text ELSE excluded.text END, \
+         language = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.language ELSE excluded.language END, \
+         lines = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.lines ELSE excluded.lines END, \
+         search_pinyin = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.search_pinyin ELSE excluded.search_pinyin END, \
+         search_pinyin_initials = CASE WHEN image_texts.status = 'done' AND excluded.status = 'failed' THEN image_texts.search_pinyin_initials ELSE excluded.search_pinyin_initials END, \
+         attempts = MIN(image_texts.attempts + 1, 3), updated_at = excluded.updated_at",
+    )
+    .bind(status)
+    .bind(text)
+    .bind(language)
+    .bind(lines)
+    .bind(search_pinyin)
+    .bind(search_pinyin_initials)
+    .bind(id)
+    .bind(hash)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 

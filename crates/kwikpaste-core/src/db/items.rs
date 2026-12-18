@@ -1018,25 +1018,40 @@ fn push_filter_clauses(
     }
 }
 
+/// OCR 拼音列属于 OCR 子查询,与识别原文共用同一命中范围。
+fn push_ocr_pinyin_match(qb: &mut QueryBuilder<Sqlite>, keyword: &str) {
+    let Some(pattern) = pinyin_pattern(keyword) else {
+        return;
+    };
+
+    qb.push(" OR search_pinyin LIKE ")
+        .push_bind(pattern.clone())
+        .push(" ESCAPE '\\' OR search_pinyin_initials LIKE ")
+        .push_bind(pattern)
+        .push(" ESCAPE '\\'");
+}
+
 /// OCR 匹配作为非相关子查询，FTS 一次求命中集合后用 item_id 主键关联。
 fn push_ocr_match(qb: &mut QueryBuilder<Sqlite>, keyword: &KeywordFilter) {
-    qb.push("clipboard_items.kind = 'image' AND clipboard_items.id IN (SELECT item_id FROM image_texts WHERE status = 'done' AND ");
+    qb.push("clipboard_items.kind = 'image' AND clipboard_items.id IN (SELECT item_id FROM image_texts WHERE status = 'done' AND (");
     match keyword {
-        KeywordFilter::Fts { expr, .. } => {
+        KeywordFilter::Fts { expr, raw } => {
             qb.push("rowid IN (SELECT rowid FROM image_texts_fts WHERE image_texts_fts MATCH ")
                 .push_bind(expr.clone())
                 .push(")");
+            push_ocr_pinyin_match(qb, raw);
         }
         KeywordFilter::Like(raw) => {
             qb.push("text LIKE ")
                 .push_bind(format!("%{}%", escape_like(raw)))
                 .push(" ESCAPE '\\'");
+            push_ocr_pinyin_match(qb, raw);
         }
         KeywordFilter::None => {
             qb.push("0");
         }
     }
-    qb.push(")");
+    qb.push("))");
 }
 
 /// 展示层仅查询布尔值，不把识别正文装入列表；短词与分页/全选共享同一谓词。
